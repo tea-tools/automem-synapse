@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+- **The write gate now governs every configured server name.** In the Claude desktop app the AutoMem connector's tools are `mcp__<uuid>__store_memory`, which the gate (matching only `mcp__automem__*`) let through ungated. `mcpServerName` now accepts a string or a list; blank and non-string entries are dropped, and an empty result falls back to `"automem"`. `PreToolUse`, `PostToolUse` and `/automem-status` all match against the whole list, and the duplicate hint names the server that matched.
+- **`/automem-status` output field renamed:** `mcpServerName` is now `mcpServerNames` (an array), and `matcherMismatch` names every alias the hooks.json matcher misses.
+
 ## 2026-08-10 — unreleased
 - **A write that passed the gate and then failed left no trace.** `PreToolUse` logs `{decision:"allow"}` *before* the AutoMem write executes, and nothing logged what happened next — so a timeout, a 5xx, or an expired token produced a log that reads clean, and `/automem-status` answered "my memories aren't saving" with `healthy: true`. The gate's line records permission, not persistence; it was being read as both. `PostToolUse` and `PostToolUseFailure` now record what each gated write actually did, and `/automem-status` reports confirmed / failed-downstream / allowed-but-never-confirmed.
 - **Hooks log facts; `/automem-status` does the correlation.** `scripts/post-tool-use.mjs` parses, narrows, appends one line and exits — no state, no prior-log reads, no network. Joining "allowed" to "succeeded" is analysis, and analysis belongs in a reporter a human explicitly ran, not in a hook firing inside the agentic loop. It always exits 0 and writes nothing to stdout, including on malformed stdin: per the hooks reference these events cannot block, so a non-zero exit or stray stdout is pure downside.

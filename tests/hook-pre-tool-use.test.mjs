@@ -124,3 +124,32 @@ test("dedupe failure degrades to allow but is logged (not silently swallowed)", 
   const log = await readFile(logFile, "utf8");
   assert.match(log, /degraded/); // but the degrade is recorded
 });
+
+async function aliasEnv(extra = {}) {
+  const dir = await mkdtemp(join(tmpdir(), "amsyn-alias-"));
+  const cfgPath = join(dir, "automem-synapse.json");
+  await writeFile(cfgPath, JSON.stringify({ mcpServerName: ["automem", "d9ea"], observability: { logFile: join(dir, "synapse.log") } }));
+  return { ...base, AUTOMEM_CONFIG_PATH: cfgPath, ...extra };
+}
+
+test("second alias is governed", async () => {
+  const { stdout } = await run({ session_id: "s", tool_name: "mcp__d9ea__store_memory", tool_input: { content: "api_key=abcdefghijklmnopqrstuvwx", type: "Decision", importance: 0.9 } }, await aliasEnv());
+  assert.equal(JSON.parse(stdout).hookSpecificOutput.permissionDecision, "deny");
+});
+
+test("unrelated server's store_memory is ignored", async () => {
+  const { code, stdout } = await run({ session_id: "s", tool_name: "mcp__notes__store_memory", tool_input: { content: "api_key=abcdefghijklmnopqrstuvwx" } }, await aliasEnv());
+  assert.equal(code, 0);
+  assert.equal(stdout.trim(), "");
+});
+
+test("dup hint names the matched server", async () => {
+  const hitClient = new URL("./fixtures/mock-client.mjs", import.meta.url).href; // recall returns score 0.9
+  const { stdout } = await run(
+    { session_id: "s", tool_name: "mcp__d9ea__store_memory", tool_input: { content: "Chose X over Y", type: "Decision", tags: ["decision"], importance: 0.9 } },
+    await aliasEnv({ AUTOMEM_SYNAPSE_TEST_CLIENT: hitClient }),
+  );
+  const out = JSON.parse(stdout).hookSpecificOutput;
+  assert.equal(out.permissionDecision, "ask");
+  assert.ok(out.permissionDecisionReason.includes("mcp__d9ea__update_memory"));
+});

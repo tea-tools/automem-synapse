@@ -30,3 +30,26 @@ test("projectDetection/projectOverrides never alias the shared DEFAULTS object",
   assert.notEqual(a.projectDetection, DEFAULTS.projectDetection);
   assert.notEqual(a.projectOverrides, b.projectOverrides);          // and fresh per call
 });
+
+async function namesFor(cfgObj) {
+  const dir = await mkdtemp(join(tmpdir(), "amsyn-"));
+  const p = join(dir, "automem-synapse.json");
+  await writeFile(p, JSON.stringify(cfgObj));
+  return loadConfig(p).mcpServerNames;
+}
+
+test("mcpServerName string becomes a one-item list", async () => {
+  assert.deepEqual(await namesFor({ mcpServerName: "mem" }), ["mem"]);
+});
+test("mcpServerName array keeps non-empty strings", async () => {
+  assert.deepEqual(await namesFor({ mcpServerName: ["automem", "", 7, "d9ea"] }), ["automem", "d9ea"]);
+});
+test("invalid mcpServerName falls back to default", async () => {
+  for (const v of [[], [""], 42]) assert.deepEqual(await namesFor({ mcpServerName: v }), ["automem"]);
+});
+test("missing mcpServerName gives the default", async () => {
+  assert.deepEqual(await namesFor({}), ["automem"]);
+});
+test("whitespace-only names rejected", async () => {
+  assert.deepEqual(await namesFor({ mcpServerName: ["  ", "mem"] }), ["mem"]);
+});

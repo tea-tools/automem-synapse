@@ -2,6 +2,7 @@ import { loadConfig } from "./lib/config.mjs";
 import { openSync, fstatSync, readSync, closeSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { getClientFactory } from "./lib/runtime.mjs";
+import { matcherMismatch } from "./lib/write-tools.mjs";
 
 // This used to `readFileSync` the entire log. The log is append-only and nothing rotates it,
 // so that read grew for the life of the install, and it was already reading far more than
@@ -110,14 +111,6 @@ async function preToolUseMatcher() {
     return h.hooks?.PreToolUse?.[0]?.matcher || "";
   } catch { return ""; }
 }
-// Drift check: does the configured server's write tool actually trigger the matcher?
-// Tests the matcher directly rather than parsing a server name out of it, so it stays
-// correct for a server-agnostic (mcp__.*__) matcher and for any rename.
-function matcherFires(matcher, serverName) {
-  if (!matcher) return false;
-  try { return new RegExp(matcher).test(`mcp__${serverName}__store_memory`); } catch { return false; }
-}
-
 (async () => {
   const config = loadConfig();
   let healthy = false, status = 0, memoryCount = null;
@@ -130,15 +123,12 @@ function matcherFires(matcher, serverName) {
   } catch { /* report unhealthy */ }
   const { last, lastFailure, writeOutcomes } = tailLog(config.observability.logFile);
   const matcher = await preToolUseMatcher();
-  const matcherMismatch = matcherFires(matcher, config.mcpServerName)
-    ? null
-    : `WARNING: hooks.json PreToolUse matcher does not fire for "mcp__${config.mcpServerName}__store_memory" — the write gate will NOT run for server "${config.mcpServerName}". Edit hooks/hooks.json.`;
   process.stdout.write(JSON.stringify({
     healthy, status, memoryCount,
     serverUrl: config.server.url,
     tokenPresent: !!config.server.token,
-    mcpServerName: config.mcpServerName,
-    matcherMismatch,
+    mcpServerNames: config.mcpServerNames,
+    matcherMismatch: matcherMismatch(matcher, config.mcpServerNames),
     writePolicyMode: config.writePolicy.mode,
     startupRecall: config.startupRecall.enabled,
     turnRecall: config.turnRecall.enabled,

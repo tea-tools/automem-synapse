@@ -3,7 +3,7 @@ import { evaluateWritePolicy, evaluateEditPolicy } from "./lib/write-policy.mjs"
 import { scanForSecrets } from "./lib/secret-scan.mjs";
 import { parseSearchResults } from "./lib/recall.mjs";
 import { appendLog } from "./lib/log.mjs";
-import { isWriteTool } from "./lib/write-tools.mjs";
+import { matchWriteTool } from "./lib/write-tools.mjs";
 import { getClientFactory, readStdin } from "./lib/runtime.mjs";
 
 function emit(decision, reason, updatedInput) {
@@ -37,9 +37,9 @@ function pick(obj, keys) {
   try {
     const event = JSON.parse(await readStdin());
     config = loadConfig();
-    if (!isWriteTool(event.tool_name, config.mcpServerName)) return process.exit(0); // not ours: allow
-
-    suffix = event.tool_name.slice(`mcp__${config.mcpServerName}__`.length);
+    const m = matchWriteTool(event.tool_name, config.mcpServerNames);
+    if (!m) return process.exit(0); // not ours: allow
+    suffix = m.suffix;
 
     // Correlation key, spread into every log line below. Until this existed the gate logged
     // WHAT it decided but nothing that could tie the decision to the write it governed, so
@@ -124,7 +124,7 @@ function pick(obj, keys) {
         const hit = parseSearchResults(text).find((m) => (m.score ?? 0) >= (config.writePolicy.dedupeMinScore ?? 0.85));
         if (hit) {
           appendLog(config.observability.logFile, { hook: "PreToolUse", tool: suffix, ...corr, decision: "ask", dup: hit.id });
-          emit("ask", `Possible duplicate of memory ${hit.id}. Update it (mcp__${config.mcpServerName}__update_memory) instead, or confirm a new store.`);
+          emit("ask", `Possible duplicate of memory ${hit.id}. Update it (mcp__${m.server}__update_memory) instead, or confirm a new store.`);
           return process.exit(0);
         }
       } catch (e) {

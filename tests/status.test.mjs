@@ -29,7 +29,7 @@ test("no false matcher-mismatch warning when mcpServerName is renamed (matcher i
     execFile("node", [status], { env: { ...process.env, AUTOMEM_SYNAPSE_TEST_CLIENT: mockClient, AUTOMEM_API_KEY: "tok", AUTOMEM_CONFIG_PATH: p } }, (e, stdout) => resolve(stdout));
   });
   const j = JSON.parse(out);
-  assert.equal(j.mcpServerName, "mem");
+  assert.deepEqual(j.mcpServerNames, ["mem"]);
   assert.equal(j.matcherMismatch, null); // the broadened matcher covers any server, so no spurious warning
 });
 
@@ -173,4 +173,16 @@ test("the correlation window is bounded and reported, so a huge log is not read 
   assert.ok(j.writeOutcomes.window <= 200, `window should be capped, got ${j.writeOutcomes.window}`);
   assert.ok(j.writeOutcomes.allowed <= 200);
   assert.ok(j.writeOutcomes.confirmed > 0);
+});
+
+test("matcherMismatch null for array config", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "amsyn-status-"));
+  const p = join(dir, "automem-synapse.json");
+  await writeFile(p, JSON.stringify({ mcpServerName: ["automem", "d9ea"] }));
+  const out = await new Promise((resolve) => {
+    execFile("node", [status], { env: { ...process.env, AUTOMEM_SYNAPSE_TEST_CLIENT: mockClient, AUTOMEM_API_KEY: "tok", AUTOMEM_CONFIG_PATH: p } }, (e, stdout) => resolve(stdout));
+  });
+  const j = JSON.parse(out);
+  assert.deepEqual(j.mcpServerNames, ["automem", "d9ea"]);
+  assert.equal(j.matcherMismatch, null);
 });

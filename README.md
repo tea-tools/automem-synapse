@@ -94,7 +94,7 @@ export AUTOMEM_API_KEY="your-token-here"
 
 **Never inline the token value in the JSON file** — `tokenEnv` is the key name of an environment variable; the plugin reads the token from the environment at runtime. This keeps credentials out of config files that might end up in version control.
 
-> **Renaming the MCP server?** The `PreToolUse` matcher in `hooks/hooks.json` is server-agnostic (`mcp__.*__store_memory|…`), so the write gate fires for any `mcpServerName` — the hook itself filters to your configured server. `/automem-status` independently verifies the matcher would fire for your server and warns if a custom edit ever breaks that.
+> **Renaming the MCP server?** The `PreToolUse` matcher in `hooks/hooks.json` is server-agnostic (`mcp__.*__store_memory|…`), so the write gate fires for any `mcpServerName` — the hook itself filters to your configured server name(s). `/automem-status` independently verifies the matcher would fire for your server and warns if a custom edit ever breaks that.
 
 Any key you omit falls back to its default. Two ready-to-edit starting points are in `examples/`:
 
@@ -105,7 +105,7 @@ Any key you omit falls back to its default. Two ready-to-edit starting points ar
 
 | Section | Purpose |
 |---|---|
-| `mcpServerName` | Which MCP server name to use (default: `"automem"`) |
+| `mcpServerName` | MCP server name, or a list of names, the write gate governs (default: `"automem"`). In the Claude desktop app the AutoMem connector's tools are named `mcp__<id>__…`, so add that ID, e.g. `["automem", "<id>"]`. Read it from any AutoMem tool name in a session. |
 | `server.url` | URL of your mcp-automem sidecar |
 | `server.tokenEnv` | Name of the env var holding the bearer token |
 | `startupRecall` | Queries, tags, byte budget, and timeout for session-start recall |
