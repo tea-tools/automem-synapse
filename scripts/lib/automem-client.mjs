@@ -40,6 +40,7 @@ export function createAutomemClient({ url, token, timeoutMs = 7000 }) {
       const res = await fetch(url, { method: "POST", headers, body: JSON.stringify(message), signal: ctrl.signal });
       const sid = res.headers.get("mcp-session-id");
       if (sid) sessionId = sid;
+      if (!res.ok) throw new Error("AutoMem HTTP " + res.status); // no body: it may echo the token
       if (notify) return {};
       const raw = await res.text();
       return extractResult(res.headers.get("content-type") || "", raw);
@@ -55,7 +56,7 @@ export function createAutomemClient({ url, token, timeoutMs = 7000 }) {
       const initDeadline = Date.now() + timeoutMs;
       initPromise = (async () => {
         const initRes = await rpc({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: "automem-synapse", version: "0.1.0" } } }, { deadline: initDeadline });
-        if (initRes && initRes.error) throw new Error("MCP initialize failed: " + JSON.stringify(initRes.error));
+        if (initRes && initRes.error) throw new Error("MCP initialize failed"); // fixed text: a server payload could echo the token escaped
         await rpc({ jsonrpc: "2.0", method: "notifications/initialized" }, { notify: true, deadline: initDeadline });
         initialized = true;
       })().catch((e) => { initPromise = null; throw e; });
