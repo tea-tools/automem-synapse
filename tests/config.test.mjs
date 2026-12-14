@@ -30,3 +30,48 @@ test("projectDetection/projectOverrides never alias the shared DEFAULTS object",
   assert.notEqual(a.projectDetection, DEFAULTS.projectDetection);
   assert.notEqual(a.projectOverrides, b.projectOverrides);          // and fresh per call
 });
+
+async function namesFor(cfgObj) {
+  const dir = await mkdtemp(join(tmpdir(), "amsyn-"));
+  const p = join(dir, "automem-synapse.json");
+  await writeFile(p, JSON.stringify(cfgObj));
+  return loadConfig(p).mcpServerNames;
+}
+
+test("mcpServerName string becomes a one-item list", async () => {
+  assert.deepEqual(await namesFor({ mcpServerName: "mem" }), ["mem"]);
+});
+test("mcpServerName array keeps non-empty strings", async () => {
+  assert.deepEqual(await namesFor({ mcpServerName: ["automem", "", 7, "d9ea"] }), ["automem", "d9ea"]);
+});
+test("invalid mcpServerName falls back to default", async () => {
+  for (const v of [[], [""], 42]) assert.deepEqual(await namesFor({ mcpServerName: v }), ["automem"]);
+});
+test("missing mcpServerName gives the default", async () => {
+  assert.deepEqual(await namesFor({}), ["automem"]);
+});
+test("whitespace-only names rejected", async () => {
+  assert.deepEqual(await namesFor({ mcpServerName: ["  ", "mem"] }), ["mem"]);
+});
+
+test("plaintext token ignored whenever tokenCommand key present", async () => {
+  const saved = process.env.AUTOMEM_API_KEY;
+  delete process.env.AUTOMEM_API_KEY;
+  try {
+    const dir = await mkdtemp(join(tmpdir(), "amsyn-"));
+    const p = join(dir, "automem-synapse.json");
+    for (const tokenCommand of [["x"], "x", {}, null, 0, false]) {
+      await writeFile(p, JSON.stringify({ server: { token: "plain", tokenCommand } }));
+      assert.equal(loadConfig(p).server.token, "", JSON.stringify(tokenCommand));
+    }
+    // Without the key, the plaintext token still applies (existing configs unchanged).
+    await writeFile(p, JSON.stringify({ server: { token: "plain" } }));
+    assert.equal(loadConfig(p).server.token, "plain");
+    // The env var still wins when the key is present.
+    process.env.AUTOMEM_API_KEY = "envtok";
+    await writeFile(p, JSON.stringify({ server: { token: "plain", tokenCommand: ["x"] } }));
+    assert.equal(loadConfig(p).server.token, "envtok");
+  } finally {
+    if (saved === undefined) delete process.env.AUTOMEM_API_KEY; else process.env.AUTOMEM_API_KEY = saved;
+  }
+});

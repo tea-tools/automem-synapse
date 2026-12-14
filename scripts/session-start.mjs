@@ -8,9 +8,11 @@ import { addInjectedIds, pruneOldSessions } from "./lib/session-cache.mjs";
 const SESSION_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 import { appendLog } from "./lib/log.mjs";
 import { getClientFactory, readStdin } from "./lib/runtime.mjs";
+import { resolveToken, hookDeadline } from "./lib/token.mjs";
 
 (async () => {
   const start = Date.now();
+  const deadline = hookDeadline(15); // hooks.json SessionStart timeout
   try {
     const event = JSON.parse(await readStdin());
     // Sweep stale session caches before any early return below. Deliberately placed ahead
@@ -23,9 +25,15 @@ import { getClientFactory, readStdin } from "./lib/runtime.mjs";
     // transcript, so re-injecting there would duplicate memories already present.
     if (event.source && !["startup", "clear", "compact"].includes(event.source)) return process.exit(0);
     const config = loadConfig();
-    if (!config.server.token) return process.exit(0);
+    const sc = config.startupRecall;
+    if (!sc.enabled || !Array.isArray(sc.queries) || !sc.queries.length) return process.exit(0);
+    const tok = await resolveToken(config.server, deadline);
+    if (tok.error) appendLog(config.observability.logFile, { hook: "SessionStart", session: event.session_id, token: "command-failed", reason: tok.error });
+    if (!tok.token) return process.exit(0);
+    const timeoutMs = Math.min(sc.timeoutMs, deadline - Date.now());
+    if (timeoutMs <= 0) return process.exit(0);
     const createClient = await getClientFactory();
-    const client = createClient({ url: config.server.url, token: config.server.token, timeoutMs: config.startupRecall.timeoutMs });
+    const client = createClient({ url: config.server.url, token: tok.token, timeoutMs });
     const result = await startupRecall(client, config);
     if (!result.text) return process.exit(0);
     addInjectedIds(event.session_id, result.ids);

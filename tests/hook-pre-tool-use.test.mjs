@@ -124,3 +124,94 @@ test("dedupe failure degrades to allow but is logged (not silently swallowed)", 
   const log = await readFile(logFile, "utf8");
   assert.match(log, /degraded/); // but the degrade is recorded
 });
+
+async function aliasEnv(extra = {}) {
+  const dir = await mkdtemp(join(tmpdir(), "amsyn-alias-"));
+  const cfgPath = join(dir, "automem-synapse.json");
+  await writeFile(cfgPath, JSON.stringify({ mcpServerName: ["automem", "d9ea"], observability: { logFile: join(dir, "synapse.log") } }));
+  return { ...base, AUTOMEM_CONFIG_PATH: cfgPath, ...extra };
+}
+
+test("second alias is governed", async () => {
+  const { stdout } = await run({ session_id: "s", tool_name: "mcp__d9ea__store_memory", tool_input: { content: "api_key=abcdefghijklmnopqrstuvwx", type: "Decision", importance: 0.9 } }, await aliasEnv());
+  assert.equal(JSON.parse(stdout).hookSpecificOutput.permissionDecision, "deny");
+});
+
+test("unrelated server's store_memory is ignored", async () => {
+  const { code, stdout } = await run({ session_id: "s", tool_name: "mcp__notes__store_memory", tool_input: { content: "api_key=abcdefghijklmnopqrstuvwx" } }, await aliasEnv());
+  assert.equal(code, 0);
+  assert.equal(stdout.trim(), "");
+});
+
+test("dup hint names the matched server", async () => {
+  const hitClient = new URL("./fixtures/mock-client.mjs", import.meta.url).href; // recall returns score 0.9
+  const { stdout } = await run(
+    { session_id: "s", tool_name: "mcp__d9ea__store_memory", tool_input: { content: "Chose X over Y", type: "Decision", tags: ["decision"], importance: 0.9 } },
+    await aliasEnv({ AUTOMEM_SYNAPSE_TEST_CLIENT: hitClient }),
+  );
+  const out = JSON.parse(stdout).hookSpecificOutput;
+  assert.equal(out.permissionDecision, "ask");
+  assert.ok(out.permissionDecisionReason.includes("mcp__d9ea__update_memory"));
+});
+
+// ---------------------------------------------------------------------------
+// Dedupe token from server.tokenCommand. The child env is passed exactly as
+// built — AUTOMEM_API_KEY is absent.
+// ---------------------------------------------------------------------------
+import { existsSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { tokenFixture } from "./fixtures/token-setup.mjs";
+
+function runExact(input, env) {
+  return new Promise((resolve) => {
+    const cp = execFile("node", [hook], { env }, (err, stdout) => resolve({ code: err?.code || 0, stdout }));
+    cp.stdin.end(JSON.stringify(input));
+  });
+}
+const store = () => ({ session_id: randomUUID(), tool_use_id: randomUUID(), tool_name: "mcp__automem__store_memory", tool_input: { content: "Chose X over Y", type: "Decision", tags: ["Decision"], importance: 0.9 } });
+
+test("dedupe uses command token", async () => {
+  const f = await tokenFixture(["ok", "cmdtok"]);
+  const { stdout } = await runExact(store(), f.env);
+  assert.equal(await readFile(f.tokenOut, "utf8"), "cmdtok");
+  assert.equal(JSON.parse(stdout).hookSpecificOutput.permissionDecision, "allow");
+});
+
+test("delete/associate/update and unrelated tools never spawn", async () => {
+  const f = await tokenFixture(["ok", "cmdtok"]);
+  for (const [tool_name, tool_input] of [
+    ["mcp__automem__delete_memory", { memory_id: "m1" }],
+    ["mcp__automem__associate_memories", { memory1_id: "a", memory2_id: "b", type: "RELATES_TO" }],
+    ["mcp__automem__update_memory", { memory_id: "m1", content: "Chose X over Y", tags: ["Decision"] }],
+    ["Bash", { command: "ls" }],
+  ]) {
+    await runExact({ session_id: randomUUID(), tool_use_id: randomUUID(), tool_name, tool_input }, f.env);
+  }
+  assert.equal(existsSync(f.sentinel), false);
+});
+
+test("dedupeBeforeWrite false never spawns", async () => {
+  const f = await tokenFixture(["ok", "cmdtok"], { writePolicy: { dedupeBeforeWrite: false } });
+  const { stdout } = await runExact(store(), f.env);
+  assert.equal(JSON.parse(stdout).hookSpecificOutput.permissionDecision, "allow");
+  assert.equal(existsSync(f.sentinel), false);
+});
+
+test("client error carrying the token is redacted in the log", async () => {
+  const f = await tokenFixture(["ok", "cmdtok"]);
+  const { stdout } = await runExact(store(), { ...f.env, MOCK_THROW_WITH_TOKEN: "1" });
+  assert.equal(JSON.parse(stdout).hookSpecificOutput.permissionDecision, "allow"); // dedupe degrades open
+  const log = await readFile(f.log, "utf8");
+  assert.ok(log.includes('"dedupe":"degraded"'), log);
+  assert.equal(log.includes("cmdtok"), false, log);
+});
+
+test("slow command still emits a decision before the hook timeout", async () => {
+  const f = await tokenFixture(["sleep"], { server: { tokenCommandTimeoutMs: 60000 } });
+  const t0 = Date.now();
+  const { stdout } = await runExact(store(), f.env);
+  const ms = Date.now() - t0;
+  assert.ok(ms < 10000, `took ${ms} ms`); // hooks.json PreToolUse timeout is 10 s
+  assert.equal(JSON.parse(stdout).hookSpecificOutput.permissionDecision, "allow");
+  assert.ok((await readFile(f.log, "utf8")).includes("token command failed: timeout"));
+});

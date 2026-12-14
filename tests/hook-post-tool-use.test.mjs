@@ -199,3 +199,14 @@ test("a missing hook_event_name still lands a failure on the failure side", asyn
   const [line] = await t.lines();
   assert.equal(line.outcome, "failure");
 });
+
+test("outcome logged with correct suffix for second alias", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "amsyn-post-"));
+  const logFile = join(dir, "synapse.log");
+  const cfgPath = join(dir, "automem-synapse.json");
+  await writeFile(cfgPath, JSON.stringify({ mcpServerName: ["automem", "d9ea"], observability: { logFile } }));
+  await run({ hook_event_name: "PostToolUse", tool_name: "mcp__d9ea__update_memory", tool_use_id: "c" }, { AUTOMEM_CONFIG_PATH: cfgPath, AUTOMEM_API_KEY: "tok" });
+  const lines = (await readFile(logFile, "utf8")).trim().split("\n").map((l) => JSON.parse(l));
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].tool, "update_memory");
+});

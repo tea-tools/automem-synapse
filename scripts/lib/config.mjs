@@ -24,6 +24,12 @@ export const DEFAULTS = {
   observability: { logFile: join(homedir(), ".claude", "automem-synapse.log") },
 };
 
+// A string or an array of strings; blank/non-string entries dropped; never empty.
+function normalizeServerNames(v) {
+  const names = (Array.isArray(v) ? v : [v]).filter((n) => typeof n === "string" && n.trim());
+  return names.length ? names : [DEFAULTS.mcpServerName];
+}
+
 export function defaultConfigPath() {
   return process.env.AUTOMEM_CONFIG_PATH || join(homedir(), ".claude", "automem-synapse.json");
 }
@@ -38,7 +44,7 @@ export function loadConfig(path = defaultConfigPath()) {
   let user = {};
   try { user = JSON.parse(readFileSync(path, "utf8")); } catch { user = {}; }
   const cfg = {
-    mcpServerName: user.mcpServerName || DEFAULTS.mcpServerName,
+    mcpServerNames: normalizeServerNames(user.mcpServerName),
     server: mergeSection(DEFAULTS.server, user.server),
     startupRecall: mergeSection(DEFAULTS.startupRecall, user.startupRecall),
     turnRecall: mergeSection(DEFAULTS.turnRecall, user.turnRecall),
@@ -49,6 +55,9 @@ export function loadConfig(path = defaultConfigPath()) {
     observability: mergeSection(DEFAULTS.observability, user.observability),
   };
   const tokenEnv = cfg.server.tokenEnv || "AUTOMEM_API_KEY";
-  cfg.server.token = process.env[tokenEnv] || cfg.server.token || "";
+  // A tokenCommand key (any value; validity is judged in token.mjs) suppresses the plaintext token.
+  cfg.server.token = Object.hasOwn(cfg.server, "tokenCommand")
+    ? process.env[tokenEnv] || ""
+    : process.env[tokenEnv] || cfg.server.token || "";
   return cfg;
 }

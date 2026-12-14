@@ -86,3 +86,41 @@ test("recall() reassembles a multi-line SSE data payload", async () => {
   assert.match(text, /Found 2 memories/);
   srv.close();
 });
+
+test("isError tool result is rejected without its text", async () => {
+  const { srv, url } = await mockServer((msg, res) => {
+    res.setHeader("Content-Type", "application/json");
+    if (msg.method === "notifications/initialized") { res.statusCode = 202; return res.end(); }
+    if (msg.method === "initialize") return res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: {} }));
+    res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { isError: true, content: [{ type: "text", text: "invalid Bearer SENTINEL" }] } }));
+  });
+  try {
+    const client = createAutomemClient({ url, token: "tok", timeoutMs: 3000 });
+    await assert.rejects(() => client.recall("q", {}), (e) => !String(e).includes("SENTINEL") && /tool error/.test(e.message));
+  } finally { srv.close(); }
+});
+
+test("non-2xx response is rejected without its body", async () => {
+  const { srv, url } = await mockServer((msg, res) => {
+    res.setHeader("Content-Type", "application/json");
+    if (msg.method === "notifications/initialized") { res.statusCode = 202; return res.end(); }
+    if (msg.method === "initialize") return res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: {} }));
+    res.statusCode = 401;
+    res.end(JSON.stringify({ result: { content: [{ type: "text", text: "Bearer SENTINEL" }] } }));
+  });
+  try {
+    const client = createAutomemClient({ url, token: "tok", timeoutMs: 3000 });
+    await assert.rejects(() => client.recall("q", {}), (e) => !String(e).includes("SENTINEL") && /HTTP 401/.test(e.message));
+  } finally { srv.close(); }
+});
+
+test("initialize error payload is not included in the thrown error", async () => {
+  const { srv, url } = await mockServer((msg, res) => {
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -1, message: 'bad "SENTINEL"' } }));
+  });
+  try {
+    const client = createAutomemClient({ url, token: "tok", timeoutMs: 3000 });
+    await assert.rejects(() => client.recall("q", {}), (e) => !String(e).includes("SENTINEL") && /initialize failed/.test(e.message));
+  } finally { srv.close(); }
+});

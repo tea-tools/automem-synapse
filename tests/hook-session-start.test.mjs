@@ -43,3 +43,35 @@ test("malformed stdin fails safe (no output, exit 0)", async () => {
   assert.equal(code, 0);
   assert.equal(stdout.trim(), "");
 });
+
+// ---------------------------------------------------------------------------
+// Token from server.tokenCommand. The child env is passed exactly as built —
+// AUTOMEM_API_KEY is absent.
+// ---------------------------------------------------------------------------
+import { readFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { tokenFixture } from "./fixtures/token-setup.mjs";
+
+function runExact(input, env) {
+  return new Promise((resolve) => {
+    const cp = execFile("node", [hook], { env }, (err, stdout) => resolve({ code: err?.code || 0, stdout }));
+    cp.stdin.end(JSON.stringify(input));
+  });
+}
+
+test("startup recall uses command token", async () => {
+  const f = await tokenFixture(["ok", "cmdtok"]);
+  const { stdout } = await runExact({ session_id: randomUUID(), source: "startup", cwd: f.dir }, f.env);
+  assert.equal(await readFile(f.tokenOut, "utf8"), "cmdtok");
+  assert.equal(JSON.parse(stdout).hookSpecificOutput.hookEventName, "SessionStart");
+});
+
+test("disabled or no queries never spawns", async () => {
+  for (const startupRecall of [{ enabled: false }, { queries: [] }]) {
+    const f = await tokenFixture(["ok", "cmdtok"], { startupRecall });
+    const { code } = await runExact({ session_id: randomUUID(), source: "startup", cwd: f.dir }, f.env);
+    assert.equal(code, 0);
+    assert.equal(existsSync(f.sentinel), false, JSON.stringify(startupRecall));
+  }
+});

@@ -1,5 +1,5 @@
 import { loadConfig } from "./lib/config.mjs";
-import { isWriteTool } from "./lib/write-tools.mjs";
+import { matchWriteTool } from "./lib/write-tools.mjs";
 import { scanForSecrets } from "./lib/secret-scan.mjs";
 import { appendLog } from "./lib/log.mjs";
 import { readStdin } from "./lib/runtime.mjs";
@@ -64,8 +64,9 @@ function safeError(raw) {
     // Narrow by the CONFIGURED server name, exactly as the gate does. The hooks.json matcher
     // is deliberately server-agnostic (`mcp__.*__store_memory|…`) so a rename cannot fail it
     // open; the filtering to "our" server happens here.
-    if (!isWriteTool(event.tool_name, config.mcpServerName)) return process.exit(0);
-    const suffix = event.tool_name.slice(`mcp__${config.mcpServerName}__`.length);
+    const m = matchWriteTool(event.tool_name, config.mcpServerNames);
+    if (!m) return process.exit(0);
+    const suffix = m.suffix;
 
     // Primary signal is `hook_event_name`, a documented common input field present on every
     // event. The `typeof event.error === "string"` fallback is belt-and-braces: only the
