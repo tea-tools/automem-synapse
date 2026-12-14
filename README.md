@@ -112,8 +112,9 @@ Hooks started by the Claude desktop app do not inherit your shell profile, so an
 The macOS Keychain works the same way: `["/usr/bin/security", "find-generic-password", "-s", "automem", "-w"]`.
 
 - **Resolution order:** the `tokenEnv` env var, then `tokenCommand`. When the `tokenCommand` key is present, a plaintext `server.token` is ignored. When there is no `tokenCommand` key, nothing changes: env var, then `server.token`, and with neither, recall stays off and dedupe runs anonymously, as before.
+- **1Password asks once.** The first time `op` runs from a new app, 1Password shows an approval prompt, and that call can take about 30 s while it waits. After you approve, a call takes about 1–2 s.
 - **An argument list, not a shell string.** The command runs without a shell (no pipes, `~`, or `$VARS`), so use absolute paths.
-- **Limits:** it must finish within `tokenCommandTimeoutMs` (default `2000`), and always before the hook's own timeout. Stdout and stderr are each capped at 8 KB, and more on either counts as a failure. The output must be a single line of token characters (letters, digits, `._~+/=-`).
+- **Limits:** it must finish within `tokenCommandTimeoutMs` (default `5000`), and always before the hook's own timeout. Stdout and stderr are each capped at 8 KB, and more on either counts as a failure. The output must be a single line of token characters (letters, digits, `._~+/=-`).
 - **Failures stay quiet.** Recall is skipped, dedupe degrades open, the log records `{"token":"command-failed","reason":…}` without the command's output, and `/automem-status` reports `tokenSource` and `tokenError`.
 - **Trust boundary:** the config file, and any file `AUTOMEM_CONFIG_PATH` points to, is now executable configuration. Anyone who can write it can run a program as you.
 - `tests/smoke/live-recall` stays env-only. It is skipped unless `AUTOMEM_API_KEY` is set, and it never runs `tokenCommand`.
@@ -131,7 +132,7 @@ Any key you omit falls back to its default. Two ready-to-edit starting points ar
 | `server.url` | URL of your mcp-automem sidecar |
 | `server.tokenEnv` | Name of the env var holding the bearer token |
 | `server.tokenCommand` | Argument list run (no shell) when the env var is empty; its stdout is the token. See [Desktop app (macOS)](#desktop-app-macos) |
-| `server.tokenCommandTimeoutMs` | Time limit for `tokenCommand` in ms (default `2000`) |
+| `server.tokenCommandTimeoutMs` | Time limit for `tokenCommand` in ms (default `5000`) |
 | `startupRecall` | Queries, tags, byte budget, and timeout for session-start recall |
 | `turnRecall` | Per-prompt recall: limits, memory types, relation/entity expansion, timeout |
 | `projectDetection` | Map folder names to project tags for scoped recall |

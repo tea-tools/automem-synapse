@@ -3,7 +3,7 @@
 // Never logs, returns or rethrows the command's stdout, stderr or error text.
 import { execFile } from "node:child_process";
 
-const DEFAULT_TIMEOUT_MS = 2000;
+const DEFAULT_TIMEOUT_MS = 5000; // live check: a cold `op read` took ~2 s on an M4
 const MAX_TIMER_MS = 2 ** 31 - 1; // setTimeout overflows past this and fires at once
 // Single-line bearer value. Excludes quotes and backslashes so JSON escaping in a downstream
 // error string can't alter the token and defeat redact().
