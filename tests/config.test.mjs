@@ -53,3 +53,25 @@ test("missing mcpServerName gives the default", async () => {
 test("whitespace-only names rejected", async () => {
   assert.deepEqual(await namesFor({ mcpServerName: ["  ", "mem"] }), ["mem"]);
 });
+
+test("plaintext token ignored whenever tokenCommand key present", async () => {
+  const saved = process.env.AUTOMEM_API_KEY;
+  delete process.env.AUTOMEM_API_KEY;
+  try {
+    const dir = await mkdtemp(join(tmpdir(), "amsyn-"));
+    const p = join(dir, "automem-synapse.json");
+    for (const tokenCommand of [["x"], "x", {}, null, 0, false]) {
+      await writeFile(p, JSON.stringify({ server: { token: "plain", tokenCommand } }));
+      assert.equal(loadConfig(p).server.token, "", JSON.stringify(tokenCommand));
+    }
+    // Without the key, the plaintext token still applies (existing configs unchanged).
+    await writeFile(p, JSON.stringify({ server: { token: "plain" } }));
+    assert.equal(loadConfig(p).server.token, "plain");
+    // The env var still wins when the key is present.
+    process.env.AUTOMEM_API_KEY = "envtok";
+    await writeFile(p, JSON.stringify({ server: { token: "plain", tokenCommand: ["x"] } }));
+    assert.equal(loadConfig(p).server.token, "envtok");
+  } finally {
+    if (saved === undefined) delete process.env.AUTOMEM_API_KEY; else process.env.AUTOMEM_API_KEY = saved;
+  }
+});

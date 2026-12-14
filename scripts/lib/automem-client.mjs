@@ -77,6 +77,8 @@ export function createAutomemClient({ url, token, timeoutMs = 7000 }) {
     if (opts.expandRelations) args.expand_relations = true;
     if (opts.expandEntities) args.expand_entities = true;
     const resp = await rpc({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "recall_memory", arguments: args } }, { deadline });
+    // A tool error's text (e.g. an auth failure echoing the bearer) must never pass as memories.
+    if (resp?.result?.isError || resp?.error) throw new Error("recall_memory returned a tool error");
     const text = resp?.result?.content?.[0]?.text || "";
     return { text };
   }

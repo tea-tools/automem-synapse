@@ -3,6 +3,7 @@ import { openSync, fstatSync, readSync, closeSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { getClientFactory } from "./lib/runtime.mjs";
 import { matcherMismatch } from "./lib/write-tools.mjs";
+import { resolveToken, hookDeadline } from "./lib/token.mjs";
 
 // This used to `readFileSync` the entire log. The log is append-only and nothing rotates it,
 // so that read grew for the life of the install, and it was already reading far more than
@@ -101,7 +102,7 @@ function tailLog(file) {
     // tail read above rather than the whole file, so a failure older than TAIL_BYTES no
     // longer surfaces. That is the intended trade — the field answers "did something break
     // lately", and a months-old deny resurfacing forever was noise, not signal.
-    const lastFailure = [...lines].reverse().find((l) => l.error || l.decision === "deny" || l.outcome === "failure") || null;
+    const lastFailure = [...lines].reverse().find((l) => l.error || l.decision === "deny" || l.outcome === "failure" || l.token === "command-failed") || null;
     return { last, lastFailure, writeOutcomes: correlate(lines.slice(-CORRELATION_WINDOW)) };
   } catch { return { last: null, lastFailure: null, writeOutcomes: null }; }
 }
@@ -113,10 +114,11 @@ async function preToolUseMatcher() {
 }
 (async () => {
   const config = loadConfig();
+  const tok = await resolveToken(config.server, hookDeadline(10));
   let healthy = false, status = 0, memoryCount = null;
   try {
     const createClient = await getClientFactory();
-    const client = createClient({ url: config.server.url, token: config.server.token, timeoutMs: 8000 });
+    const client = createClient({ url: config.server.url, token: tok.token, timeoutMs: 8000 });
     const h = await client.health();
     healthy = h.ok; status = h.status;
     memoryCount = h.body?.memory_count ?? h.body?.count ?? h.body?.memories ?? null;
@@ -126,7 +128,9 @@ async function preToolUseMatcher() {
   process.stdout.write(JSON.stringify({
     healthy, status, memoryCount,
     serverUrl: config.server.url,
-    tokenPresent: !!config.server.token,
+    tokenPresent: !!tok.token,
+    tokenSource: tok.source,
+    tokenError: tok.error ?? null,
     mcpServerNames: config.mcpServerNames,
     matcherMismatch: matcherMismatch(matcher, config.mcpServerNames),
     writePolicyMode: config.writePolicy.mode,

@@ -55,6 +55,9 @@ export function loadConfig(path = defaultConfigPath()) {
     observability: mergeSection(DEFAULTS.observability, user.observability),
   };
   const tokenEnv = cfg.server.tokenEnv || "AUTOMEM_API_KEY";
-  cfg.server.token = process.env[tokenEnv] || cfg.server.token || "";
+  // A tokenCommand key (any value; validity is judged in token.mjs) suppresses the plaintext token.
+  cfg.server.token = Object.hasOwn(cfg.server, "tokenCommand")
+    ? process.env[tokenEnv] || ""
+    : process.env[tokenEnv] || cfg.server.token || "";
   return cfg;
 }

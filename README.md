@@ -96,6 +96,28 @@ export AUTOMEM_API_KEY="your-token-here"
 
 > **Renaming the MCP server?** The `PreToolUse` matcher in `hooks/hooks.json` is server-agnostic (`mcp__.*__store_memory|…`), so the write gate fires for any `mcpServerName` — the hook itself filters to your configured server name(s). `/automem-status` independently verifies the matcher would fire for your server and warns if a custom edit ever breaks that.
 
+### Desktop app (macOS)
+
+Hooks started by the Claude desktop app do not inherit your shell profile, so an exported `AUTOMEM_API_KEY` never reaches them. Set `server.tokenCommand` to a program whose stdout is the token:
+
+```json
+{
+  "server": {
+    "url": "https://your-mcp-automem-host/mcp",
+    "tokenCommand": ["/opt/homebrew/bin/op", "read", "op://<vault>/<item>/credential"]
+  }
+}
+```
+
+The macOS Keychain works the same way: `["/usr/bin/security", "find-generic-password", "-s", "automem", "-w"]`.
+
+- **Resolution order:** the `tokenEnv` env var, then `tokenCommand`. When the `tokenCommand` key is present, a plaintext `server.token` is ignored. When there is no `tokenCommand` key, nothing changes: env var, then `server.token`, and with neither, recall stays off and dedupe runs anonymously, as before.
+- **An argument list, not a shell string.** The command runs without a shell (no pipes, `~`, or `$VARS`), so use absolute paths.
+- **Limits:** it must finish within `tokenCommandTimeoutMs` (default `2000`), and always before the hook's own timeout. Stdout and stderr are each capped at 8 KB, and more on either counts as a failure. The output must be a single line of token characters (letters, digits, `._~+/=-`).
+- **Failures stay quiet.** Recall is skipped, dedupe degrades open, the log records `{"token":"command-failed","reason":…}` without the command's output, and `/automem-status` reports `tokenSource` and `tokenError`.
+- **Trust boundary:** the config file, and any file `AUTOMEM_CONFIG_PATH` points to, is now executable configuration. Anyone who can write it can run a program as you.
+- `tests/smoke/live-recall` stays env-only. It is skipped unless `AUTOMEM_API_KEY` is set, and it never runs `tokenCommand`.
+
 Any key you omit falls back to its default. Two ready-to-edit starting points are in `examples/`:
 
 - **`config.minimal.json`** — the smallest useful config.
@@ -108,6 +130,8 @@ Any key you omit falls back to its default. Two ready-to-edit starting points ar
 | `mcpServerName` | MCP server name, or a list of names, the write gate governs (default: `"automem"`). In the Claude desktop app the AutoMem connector's tools are named `mcp__<id>__…`, so add that ID, e.g. `["automem", "<id>"]`. Read it from any AutoMem tool name in a session. |
 | `server.url` | URL of your mcp-automem sidecar |
 | `server.tokenEnv` | Name of the env var holding the bearer token |
+| `server.tokenCommand` | Argument list run (no shell) when the env var is empty; its stdout is the token. See [Desktop app (macOS)](#desktop-app-macos) |
+| `server.tokenCommandTimeoutMs` | Time limit for `tokenCommand` in ms (default `2000`) |
 | `startupRecall` | Queries, tags, byte budget, and timeout for session-start recall |
 | `turnRecall` | Per-prompt recall: limits, memory types, relation/entity expansion, timeout |
 | `projectDetection` | Map folder names to project tags for scoped recall |

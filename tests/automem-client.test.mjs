@@ -86,3 +86,16 @@ test("recall() reassembles a multi-line SSE data payload", async () => {
   assert.match(text, /Found 2 memories/);
   srv.close();
 });
+
+test("isError tool result is rejected without its text", async () => {
+  const { srv, url } = await mockServer((msg, res) => {
+    res.setHeader("Content-Type", "application/json");
+    if (msg.method === "notifications/initialized") { res.statusCode = 202; return res.end(); }
+    if (msg.method === "initialize") return res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: {} }));
+    res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { isError: true, content: [{ type: "text", text: "invalid Bearer SENTINEL" }] } }));
+  });
+  try {
+    const client = createAutomemClient({ url, token: "tok", timeoutMs: 3000 });
+    await assert.rejects(() => client.recall("q", {}), (e) => !String(e).includes("SENTINEL") && /tool error/.test(e.message));
+  } finally { srv.close(); }
+});
