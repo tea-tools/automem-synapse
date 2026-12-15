@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { scanForSecrets } from "../scripts/lib/secret-scan.mjs";
+import { scanForSecrets, redactSecrets, scanPayload } from "../scripts/lib/secret-scan.mjs";
 
 const hasSecrets = (text) => scanForSecrets(text).length > 0;
 
@@ -112,4 +112,72 @@ test("secret-assignment catches short-but-high-entropy values (regression)", () 
   assert.equal(hasSecrets('password = "S3cr3tPass2024"'), true, "14 chars, has digits");
   assert.equal(hasSecrets("password: correcthorsebattery"), true, "19 chars, no digits");
   assert.equal(hasSecrets("password = anything more prose"), false, "8 chars, all lowercase");
+});
+
+// ── redactSecrets (#6): redact instead of blocking ────────────────────────────
+const GH = () => "ghp_" + "AbCdEfGhIjKlMnOpQrStUvWx";
+const ANT = () => "sk-ant-" + "api03abcdefghijklmnopqrstuvwx";
+
+test("redactSecrets replaces every occurrence", () => {
+  const r = redactSecrets(`first ${GH()} then ${GH()}z end`);
+  assert.equal(r.text.includes("ghp_"), false, r.text);
+  assert.equal(r.count, 2);
+  assert.deepEqual(r.kinds, ["github-token"]);
+  assert.equal(r.fatal, null);
+  assert.match(r.text, /^first \[redacted:github-token\] then \[redacted:github-token\] end$/);
+});
+
+test("redacts a whole private key block", () => {
+  const key = "-----BEGIN RSA " + "PRIVATE KEY-----\nMIIEowIBAAKCAQEA1234567890abcdef\nQWERTYUIOPasdfghjkl==\n-----END RSA " + "PRIVATE KEY-----";
+  const r = redactSecrets(`before\n${key}\nafter`);
+  assert.equal(/BEGIN|MIIE|QWERTY|END RSA/.test(r.text), false, r.text);
+  assert.deepEqual(r.kinds, ["private-key"]);
+  assert.equal(r.fatal, null);
+  assert.equal(r.text, "before\n[redacted:private-key]\nafter");
+});
+
+test("unterminated private key is fatal", () => {
+  const r = redactSecrets("-----BEGIN OPENSSH " + "PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAA");
+  assert.equal(r.fatal, "private-key-unterminated");
+});
+
+test("redacted output re-scans clean", () => {
+  const r = redactSecrets(`password = "S3cr3tPass2024" and ${ANT()} done`);
+  assert.deepEqual(scanForSecrets(r.text), [], r.text);
+  assert.deepEqual([...r.kinds].sort(), ["anthropic-key", "secret-assignment"]);
+  assert.equal(r.count, 2);
+});
+
+test("clean text is unchanged", () => {
+  const s = "User prefers Vitest over Jest; never put password = anything in a file";
+  assert.deepEqual(redactSecrets(s), { text: s, kinds: [], count: 0, fatal: null });
+});
+
+test("overlapping matches merge into one span (no credential fragment survives)", () => {
+  const s = "token=abc-" + GH() + ".tail";
+  const r = redactSecrets(s);
+  assert.equal(r.text, "[redacted:github-token+secret-assignment]");
+  assert.equal(r.count, 1);
+  assert.deepEqual(scanForSecrets(r.text), []);
+});
+
+test("scanPayload sees keys, nested values, and quoted assignments JSON escaping hides", () => {
+  assert.deepEqual(scanPayload({ a: [{ b: "clean" }], c: 1 }), []);
+  assert.ok(scanPayload({ a: [{ b: ANT() }] }).length > 0, "nested value");
+  assert.ok(scanPayload({ [GH()]: 1 }).length > 0, "object key");
+  const quoted = 'password = "S3cr3tPass2024"';
+  assert.deepEqual(scanForSecrets(JSON.stringify({ t: quoted })), [], "JSON escaping defeats the quoted pattern");
+  assert.ok(scanPayload({ t: quoted }).length > 0, "recursive scan still catches it");
+});
+
+test("secret-assignment redaction takes the whole value, not just the charset prefix", () => {
+  for (const [input, want] of [
+    ["api_key: abcd1234" + "efgh5678#ijkl9012 next", "[redacted:secret-assignment] next"],
+    ["secret=AbCdEf1234" + "56:GhIjKl789012", "[redacted:secret-assignment]"],
+    ['password = "S3cr3tPass' + '2024!x y" end', '[redacted:secret-assignment]" end'],
+  ]) {
+    const r = redactSecrets(input);
+    assert.equal(r.text, want, input);
+    assert.deepEqual(scanForSecrets(r.text), []);
+  }
 });

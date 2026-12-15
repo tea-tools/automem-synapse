@@ -19,6 +19,7 @@ export const DEFAULTS = {
     dedupeMinScore: 0.85,
     alwaysTag: ["agent:claude-code"],
     defaultSource: "claude-code-session",
+    secretAction: "redact", // "deny" restores the pre-#6 whole-write block
   },
   behavior: { preferredContentLength: 500, maxContentLength: 2000 },
   observability: { logFile: join(homedir(), ".claude", "automem-synapse.log") },

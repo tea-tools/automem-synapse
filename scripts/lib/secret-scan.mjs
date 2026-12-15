@@ -48,3 +48,68 @@ function redact(value) {
   if (value.length <= 12) return "[redacted]";
   return value.slice(0, 6) + "…" + value.slice(-4);
 }
+
+// Redaction (#6). Private keys are redacted as whole BEGIN…END blocks; every other rule
+// reuses its scan regex with the global flag. Order = label order inside a merged span.
+const PRIVATE_KEY_HEADER = SECRET_PATTERNS[0].regex;
+const REDACT_PATTERNS = [
+  { kind: "private-key", regex: /-----BEGIN\s+((?:RSA|EC|OPENSSH)\s+)?PRIVATE\s+KEY-----[\s\S]*?-----END\s+\1PRIVATE\s+KEY-----/gi },
+  ...SECRET_PATTERNS.slice(1).map((p) => ({ kind: p.kind, regex: new RegExp(p.regex.source, p.regex.flags + "g") })),
+];
+const ORDER = new Map(REDACT_PATTERNS.map((p, i) => [p.kind, i]));
+
+// All spans are computed against the ORIGINAL text, then overlapping/adjacent spans are
+// merged and replaced once. Sequential replace would let one rule's label split another
+// rule's match and leave credential fragments behind.
+export function redactSecrets(input) {
+  const text = String(input);
+  const spans = [];
+  for (const p of REDACT_PATTERNS) {
+    for (const m of text.matchAll(p.regex)) {
+      if (!m[0]) continue;
+      let end = m.index + m[0].length;
+      // The detection regex stops at the first char outside its value charset; detection only
+      // needs a prefix, redaction needs the whole value (e.g. "pw: abcd1234efgh#tail").
+      // Extend to the closing quote if one opened, else to the next whitespace.
+      if (p.kind === "secret-assignment") {
+        const q = /[:=]\s*(['"])/.exec(m[0]);
+        const tail = q ? new RegExp(`[^${q[1]}\\n]*`, "y") : /\S*/y;
+        tail.lastIndex = end;
+        end += tail.exec(text)[0].length;
+      }
+      spans.push({ start: m.index, end, kinds: [p.kind] });
+    }
+  }
+  spans.sort((a, b) => a.start - b.start || b.end - a.end);
+  const merged = [];
+  for (const s of spans) {
+    const last = merged[merged.length - 1];
+    if (last && s.start <= last.end) {
+      last.end = Math.max(last.end, s.end);
+      for (const k of s.kinds) if (!last.kinds.includes(k)) last.kinds.push(k);
+    } else merged.push({ ...s, kinds: [...s.kinds] });
+  }
+  let out = "", pos = 0;
+  const kinds = [];
+  for (const s of merged) {
+    s.kinds.sort((a, b) => ORDER.get(a) - ORDER.get(b));
+    for (const k of s.kinds) if (!kinds.includes(k)) kinds.push(k);
+    out += text.slice(pos, s.start) + `[redacted:${s.kinds.join("+")}]`;
+    pos = s.end;
+  }
+  out += text.slice(pos);
+  return { text: out, kinds, count: merged.length, fatal: PRIVATE_KEY_HEADER.test(out) ? "private-key-unterminated" : null };
+}
+
+// Scan every string value and every object key, then the serialized whole. The recursive
+// pass matters: JSON escaping (\") hides quoted assignments from the serialized scan.
+export function scanPayload(value) {
+  const parts = [];
+  (function walk(v) {
+    if (typeof v === "string") parts.push(v);
+    else if (Array.isArray(v)) v.forEach(walk);
+    else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) { parts.push(k); walk(x); }
+  })(value);
+  try { parts.push(JSON.stringify(value) ?? ""); } catch { parts.push(String(value)); }
+  return parts.flatMap((p) => scanForSecrets(p));
+}

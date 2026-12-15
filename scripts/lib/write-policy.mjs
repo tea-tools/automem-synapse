@@ -1,5 +1,5 @@
 // Ported/adapted from pi-automem-bridge/src/write-policy.ts
-import { scanForSecrets } from "./secret-scan.mjs";
+import { scanForSecrets, redactSecrets } from "./secret-scan.mjs";
 
 const VALID_TYPES = new Set(["Decision", "Pattern", "Preference", "Style", "Habit", "Insight", "Context"]);
 
@@ -22,9 +22,36 @@ export function normalizeCandidate(input, config) {
   };
 }
 
-export function evaluateWritePolicy(input, config) {
+// secretAction "deny" keeps the old whole-write block; anything else (default "redact")
+// redacts content, tags and metadata BEFORE normalizing, so lowercased tags can't hide a
+// case-sensitive key shape, then re-scans the result. A residual finding or an
+// unterminated private key blocks: we never forward what we failed to clean.
+const UNSAFE = "secret could not be safely redacted";
+function redactCandidate(input, wp) {
+  if (wp.secretAction === "deny") return { input, redactions: { kinds: [], count: 0 }, fatal: null };
+  const acc = { kinds: [], count: 0, fatal: null };
+  const out = { ...input };
+  for (const k of ["content", "tags", "metadata"]) if (out[k] != null) out[k] = redactDeep(out[k], acc);
+  return { input: out, redactions: { kinds: acc.kinds, count: acc.count }, fatal: acc.fatal };
+}
+function redactDeep(v, acc) {
+  if (typeof v === "string") {
+    const r = redactSecrets(v);
+    for (const k of r.kinds) if (!acc.kinds.includes(k)) acc.kinds.push(k);
+    acc.count += r.count;
+    acc.fatal ||= r.fatal;
+    return r.text;
+  }
+  if (v === null || typeof v === "number" || typeof v === "boolean") return v;
+  if (Array.isArray(v)) return v.map((x) => redactDeep(x, acc));
+  if (Object.getPrototypeOf(v) === Object.prototype) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, redactDeep(x, acc)]));
+  return redactDeep(safeStringify(v), acc); // any other shape is serialized, never forwarded unscanned
+}
+
+export function evaluateWritePolicy(rawInput, config) {
   const wp = config.writePolicy || {};
   const beh = config.behavior || {};
+  const { input, redactions, fatal } = redactCandidate(rawInput, wp);
   const normalized = normalizeCandidate(input, config);
   const reasons = [];
 
@@ -42,11 +69,12 @@ export function evaluateWritePolicy(input, config) {
   if (!normalized.content) reasons.push("content is empty");
   if (!VALID_TYPES.has(normalized.type)) reasons.push("invalid memory type");
   if (normalized.content.length > hardMax) reasons.push("content exceeds hard length limit");
-  if (findings.length > 0) reasons.push("secret/privacy scanner found blocked content");
+  if (wp.secretAction === "deny") { if (findings.length > 0) reasons.push("secret/privacy scanner found blocked content"); }
+  else if (findings.length > 0 || fatal) reasons.push(UNSAFE);
   if (normalized.importance < minImportance) reasons.push("importance is below configured write threshold");
   if (isBlockedCategory(normalized, wp)) reasons.push("category is blocked by write policy");
 
-  if (reasons.length > 0) return { action: "block", reasons, advisories: [], findings, normalized };
+  if (reasons.length > 0) return { action: "block", reasons, advisories: [], findings, normalized, redactions };
 
   // Advisories are informational, never gating — kept separate so they don't read as
   // reasons-to-confirm in the user-facing prompt.
@@ -54,18 +82,21 @@ export function evaluateWritePolicy(input, config) {
   if (normalized.content.length > preferredMax) {
     advisories.push("content exceeds preferred embedding length; consider shortening");
   }
-  if (mode === "confirm-all") return { action: "confirm", reasons: ["write policy requires confirmation for all"], advisories, findings, normalized };
-  if (isConfirmCategory(normalized, wp)) return { action: "confirm", reasons: ["category requires confirmation"], advisories, findings, normalized };
-  if (mode === "safe-auto" && isAutoCategory(normalized, wp)) return { action: "auto", reasons: ["eligible for safe automatic write"], advisories, findings, normalized };
-  return { action: "propose", reasons: ["candidate should be proposed before storing"], advisories, findings, normalized };
+  if (mode === "confirm-all") return { action: "confirm", reasons: ["write policy requires confirmation for all"], advisories, findings, normalized, redactions };
+  if (isConfirmCategory(normalized, wp)) return { action: "confirm", reasons: ["category requires confirmation"], advisories, findings, normalized, redactions };
+  if (mode === "safe-auto" && isAutoCategory(normalized, wp)) return { action: "auto", reasons: ["eligible for safe automatic write"], advisories, findings, normalized, redactions };
+  return { action: "propose", reasons: ["candidate should be proposed before storing"], advisories, findings, normalized, redactions };
 }
 
 // Lighter gate for edits (update_memory): secrets + blocked/confirm category only.
 // Skips the empty-content / min-importance / dedupe checks that only fit a fresh store.
-export function evaluateEditPolicy(input, config) {
+// Returns `input`: the caller's fields with content/tags/metadata redacted — nothing added.
+export function evaluateEditPolicy(rawInput, config) {
   const wp = config.writePolicy || {};
   const beh = config.behavior || {};
-  if (wp.mode === "off") return { action: "block", reasons: ["write policy mode is off"], findings: [] };
+  if (wp.mode === "off") return { action: "block", reasons: ["write policy mode is off"], findings: [], redactions: { kinds: [], count: 0 } };
+  const { input, redactions, fatal } = redactCandidate(rawInput, wp);
+  const done = (action, reasons, findings) => ({ action, reasons, findings, input, redactions });
   const tags = (input.tags || []).map((t) => String(t).trim().toLowerCase());
   const norm = { ...input, tags, category: (input.category || inferCategory(input.type || "Context", tags)).toLowerCase() };
   let metadataText = "";
@@ -76,14 +107,14 @@ export function evaluateEditPolicy(input, config) {
   const contentStr = typeof input.content === "string" ? input.content
     : input.content == null ? "" : safeStringify(input.content);
   const findings = scanForSecrets(contentStr + "\n" + tags.join("\n") + metadataText);
-  if (findings.length > 0) return { action: "block", reasons: ["secret/privacy scanner found blocked content"], findings };
+  if (findings.length > 0 || fatal) return done("block", [wp.secretAction === "deny" ? "secret/privacy scanner found blocked content" : UNSAFE], findings);
   // Same hard length cap the store path enforces — an edit must not be a back door around it.
   if (contentStr.length > (beh.maxContentLength || 2000)) {
-    return { action: "block", reasons: ["content exceeds hard length limit"], findings };
+    return done("block", ["content exceeds hard length limit"], findings);
   }
-  if (isBlockedCategory(norm, wp)) return { action: "block", reasons: ["category is blocked by write policy"], findings };
-  if (wp.mode === "confirm-all" || isConfirmCategory(norm, wp)) return { action: "confirm", reasons: ["edit requires confirmation"], findings };
-  return { action: "allow", reasons: [], findings };
+  if (isBlockedCategory(norm, wp)) return done("block", ["category is blocked by write policy"], findings);
+  if (wp.mode === "confirm-all" || isConfirmCategory(norm, wp)) return done("confirm", ["edit requires confirmation"], findings);
+  return done("allow", [], findings);
 }
 
 function isBlockedCategory(c, wp) {

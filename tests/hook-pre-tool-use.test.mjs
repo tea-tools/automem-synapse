@@ -14,14 +14,25 @@ const throwingClient = new URL("./fixtures/mock-client-throws.mjs", import.meta.
 async function run(input, env = {}) { const r = await runHook(hook, input, env); expectOk(r); return r; }
 const base = { AUTOMEM_SYNAPSE_TEST_CLIENT: mockClient, AUTOMEM_API_KEY: "tok" };
 
+// Temp config + log; returns the env to run under and the log path.
+async function cfgEnv(cfg = {}, extra = {}) {
+  const dir = await mkdtemp(join(tmpdir(), "amsyn-cfg-"));
+  const logFile = join(dir, "synapse.log");
+  const cfgPath = join(dir, "automem-synapse.json");
+  await writeFile(cfgPath, JSON.stringify({ observability: { logFile }, ...cfg }));
+  return { env: { ...base, AUTOMEM_CONFIG_PATH: cfgPath, ...extra }, logFile };
+}
+const denyCfg = { writePolicy: { secretAction: "deny" } };
+
 test("non-automem tool is ignored (allow, no output)", async () => {
   const { code, stdout } = await run({ tool_name: "Bash", tool_input: { command: "ls" } }, base);
   assert.equal(code, 0);
   assert.equal(stdout.trim(), "");
 });
 
-test("secret content is denied", async () => {
-  const { stdout } = await run({ session_id: "s", tool_name: "mcp__automem__store_memory", tool_input: { content: "api_key=abcdefghijklmnopqrstuvwx", type: "Decision", importance: 0.9 } }, base);
+test("secret content is denied (secretAction deny)", async () => {
+  const { env } = await cfgEnv(denyCfg);
+  const { stdout } = await run({ session_id: "s", tool_name: "mcp__automem__store_memory", tool_input: { content: "api_key=abcdefghijklmnopqrstuvwx", type: "Decision", importance: 0.9 } }, env);
   const out = JSON.parse(stdout);
   assert.equal(out.hookSpecificOutput.permissionDecision, "deny");
 });
@@ -46,8 +57,9 @@ test("invalid stdin fails CLOSED (deny + exit 2)", async () => {
   assert.equal(JSON.parse(stdout).hookSpecificOutput.permissionDecision, "deny");
 });
 
-test("update_memory carrying a secret is denied", async () => {
-  const { stdout } = await run({ session_id: "s", tool_name: "mcp__automem__update_memory", tool_input: { memory_id: "x", content: "token=abcdefghijklmnopqrstuvwx" } }, base);
+test("update_memory carrying a secret is denied (secretAction deny)", async () => {
+  const { env } = await cfgEnv(denyCfg);
+  const { stdout } = await run({ session_id: "s", tool_name: "mcp__automem__update_memory", tool_input: { memory_id: "x", content: "token=abcdefghijklmnopqrstuvwx" } }, env);
   assert.equal(JSON.parse(stdout).hookSpecificOutput.permissionDecision, "deny");
 });
 
@@ -122,16 +134,24 @@ test("dedupe failure degrades to allow but is logged (not silently swallowed)", 
   assert.match(log, /degraded/); // but the degrade is recorded
 });
 
-async function aliasEnv(extra = {}) {
+async function aliasEnv(extra = {}, cfg = {}) {
   const dir = await mkdtemp(join(tmpdir(), "amsyn-alias-"));
   const cfgPath = join(dir, "automem-synapse.json");
-  await writeFile(cfgPath, JSON.stringify({ mcpServerName: ["automem", "d9ea"], observability: { logFile: join(dir, "synapse.log") } }));
+  await writeFile(cfgPath, JSON.stringify({ mcpServerName: ["automem", "d9ea"], observability: { logFile: join(dir, "synapse.log") }, ...cfg }));
   return { ...base, AUTOMEM_CONFIG_PATH: cfgPath, ...extra };
 }
 
-test("second alias is governed", async () => {
-  const { stdout } = await run({ session_id: "s", tool_name: "mcp__d9ea__store_memory", tool_input: { content: "api_key=abcdefghijklmnopqrstuvwx", type: "Decision", importance: 0.9 } }, await aliasEnv());
+test("second alias is governed (secretAction deny)", async () => {
+  const { stdout } = await run({ session_id: "s", tool_name: "mcp__d9ea__store_memory", tool_input: { content: "api_key=abcdefghijklmnopqrstuvwx", type: "Decision", importance: 0.9 } }, await aliasEnv({}, denyCfg));
   assert.equal(JSON.parse(stdout).hookSpecificOutput.permissionDecision, "deny");
+});
+
+test("second alias is governed (redact)", async () => {
+  const { stdout } = await run({ session_id: "s", tool_name: "mcp__d9ea__store_memory", tool_input: { content: "Chose X; api_key=abcdefghijklmnopqrstuvwx", type: "Decision", tags: ["decision"], importance: 0.9 } }, await aliasEnv());
+  assert.equal(stdout.includes("abcdefghijklmnopqrstuvwx"), false, stdout);
+  const out = JSON.parse(stdout).hookSpecificOutput;
+  assert.equal(out.permissionDecision, "allow");
+  assert.match(out.updatedInput.content, /\[redacted:secret-assignment\]/);
 });
 
 test("unrelated server's store_memory is ignored", async () => {
@@ -210,4 +230,188 @@ test("slow command still emits a decision before the hook timeout", async () => 
   assert.ok(ms < 10000, `took ${ms} ms`); // hooks.json PreToolUse timeout is 10 s
   assert.equal(JSON.parse(stdout).hookSpecificOutput.permissionDecision, "allow");
   assert.ok((await readFile(f.log, "utf8")).includes("token command failed: timeout"));
+});
+
+// ---------------------------------------------------------------------------
+// #6: redact secrets instead of denying the whole write (default secretAction).
+// Secret literals are split with + so the source never holds a contiguous token.
+// ---------------------------------------------------------------------------
+const recordClient = new URL("./fixtures/mock-client-record.mjs", import.meta.url).href;
+const ANT = "sk-ant-" + "api03abcdefghijklmnopqrstuvwx";
+const ANT_BODY = "api03abcdefghijklmnopqrstuvwx"; // any fragment of the key showing up is a leak
+const leaks = (s) => s.includes(ANT_BODY) || s.includes("sk-ant-");
+const storeInput = (extra = {}) => ({ content: `Chose X; rotated ${ANT} yesterday`, type: "Decision", tags: ["decision"], importance: 0.9, ...extra });
+const nestedMeta = () => ({ a: { b: [{ c: ANT }, "ok"], n: 1 }, list: ["x", ["y", ANT]] });
+
+test("auto store with a secret: allow + updatedInput redacted + reason announces it", async () => {
+  const { env } = await cfgEnv();
+  const { stdout } = await run({ session_id: "s", tool_name: "mcp__automem__store_memory", tool_input: storeInput({ metadata: nestedMeta() }) }, env);
+  assert.equal(leaks(stdout), false, stdout);
+  const j = JSON.parse(stdout);
+  const out = j.hookSpecificOutput;
+  assert.equal(out.permissionDecision, "allow");
+  assert.equal(out.updatedInput.content, "Chose X; rotated [redacted:anthropic-key] yesterday");
+  assert.match(out.permissionDecisionReason, /redacted 3 secrets \(anthropic-key\)/);
+  assert.equal(j.systemMessage, "automem-synapse redacted 3 secrets (anthropic-key) before storing");
+  assert.equal(out.updatedInput.metadata.a.n, 1);                 // nested shape preserved
+  assert.equal(out.updatedInput.metadata.a.b[0].c, "[redacted:anthropic-key]");
+  assert.equal(out.updatedInput.metadata.category, "technical-decision");
+});
+
+test("single redaction reason reads 'redacted 1 secret (kind)'", async () => {
+  const { env } = await cfgEnv();
+  const { stdout } = await run({ session_id: "s", tool_name: "mcp__automem__store_memory", tool_input: storeInput() }, env);
+  const j = JSON.parse(stdout);
+  assert.match(j.hookSpecificOutput.permissionDecisionReason, /redacted 1 secret \(anthropic-key\)/);
+  assert.equal(j.systemMessage, "automem-synapse redacted 1 secret (anthropic-key) before storing");
+});
+
+test("no systemMessage and unchanged reason without redactions", async () => {
+  const { env } = await cfgEnv();
+  const { stdout } = await run({ session_id: "s", tool_name: "mcp__automem__store_memory", tool_input: { content: "Chose X over Y", type: "Decision", tags: ["decision"], importance: 0.9 } }, env);
+  const j = JSON.parse(stdout);
+  assert.equal("systemMessage" in j, false);
+  assert.equal(j.hookSpecificOutput.permissionDecisionReason, "Vetted by automem-synapse");
+});
+
+test("propose store with a secret: ask carries updatedInput", async () => {
+  const { env } = await cfgEnv();
+  const { stdout } = await run({ session_id: "s", tool_name: "mcp__automem__store_memory", tool_input: { content: `a plain note ${ANT}`, type: "Context", tags: ["misc"], importance: 0.9, metadata: nestedMeta() } }, env);
+  assert.equal(leaks(stdout), false, stdout);
+  const out = JSON.parse(stdout).hookSpecificOutput;
+  assert.equal(out.permissionDecision, "ask");
+  assert.match(out.permissionDecisionReason, /redacted 3 secrets \(anthropic-key\)/);
+  assert.equal(out.updatedInput.content, "a plain note [redacted:anthropic-key]");
+  assert.equal(out.updatedInput.metadata.list[1][1], "[redacted:anthropic-key]");
+});
+
+test("propose store without a secret: ask carries no updatedInput (unchanged)", async () => {
+  const { env } = await cfgEnv();
+  const { stdout } = await run({ session_id: "s", tool_name: "mcp__automem__store_memory", tool_input: { content: "a plain context note", type: "Context", tags: ["misc"], importance: 0.9 } }, env);
+  const out = JSON.parse(stdout).hookSpecificOutput;
+  assert.equal(out.permissionDecision, "ask");
+  assert.equal("updatedInput" in out, false);
+});
+
+test("update_memory with a secret: allow carries redacted content and no synthesized fields", async () => {
+  const { env } = await cfgEnv();
+  const { stdout } = await run({ session_id: "s", tool_name: "mcp__automem__update_memory", tool_input: { memory_id: "m1", content: `fix ${ANT}` } }, env);
+  assert.equal(leaks(stdout), false, stdout);
+  const j = JSON.parse(stdout);
+  const out = j.hookSpecificOutput;
+  assert.equal(out.permissionDecision, "allow");
+  assert.deepEqual(out.updatedInput, { memory_id: "m1", content: "fix [redacted:anthropic-key]" });
+  assert.match(out.permissionDecisionReason, /redacted 1 secret \(anthropic-key\)/);
+  assert.match(j.systemMessage, /redacted 1 secret \(anthropic-key\)/);
+});
+
+test("update_memory with a secret in a confirm category: ask carries redacted input", async () => {
+  const { env } = await cfgEnv();
+  const { stdout } = await run({ session_id: "s", tool_name: "mcp__automem__update_memory", tool_input: { memory_id: "m1", content: "ok", tags: ["personal"], metadata: nestedMeta() } }, env);
+  assert.equal(leaks(stdout), false, stdout);
+  const out = JSON.parse(stdout).hookSpecificOutput;
+  assert.equal(out.permissionDecision, "ask");
+  assert.equal(out.updatedInput.metadata.a.b[0].c, "[redacted:anthropic-key]");
+  assert.deepEqual(out.updatedInput.tags, ["personal"]);
+});
+
+test("dedupe query is the redacted content", async () => {
+  const qFile = join(await mkdtemp(join(tmpdir(), "amsyn-q-")), "q.txt");
+  const { env } = await cfgEnv({}, { AUTOMEM_SYNAPSE_TEST_CLIENT: recordClient, MOCK_QUERY_OUT: qFile });
+  const { stdout } = await run({ session_id: "s", tool_name: "mcp__automem__store_memory", tool_input: storeInput() }, env);
+  const q = await readFile(qFile, "utf8");
+  assert.equal(leaks(q), false, q);
+  assert.ok(q.includes("[redacted:anthropic-key]"), q);
+  assert.equal(JSON.parse(stdout).hookSpecificOutput.permissionDecision, "allow");
+});
+
+test("duplicate-hit ask on a redacted write carries updatedInput and leaks nothing", async () => {
+  const qFile = join(await mkdtemp(join(tmpdir(), "amsyn-q-")), "q.txt");
+  const { env } = await cfgEnv({}, { AUTOMEM_SYNAPSE_TEST_CLIENT: recordClient, MOCK_QUERY_OUT: qFile, MOCK_SCORE: "0.95" });
+  const { stdout } = await run({ session_id: "s", tool_name: "mcp__automem__store_memory", tool_input: storeInput({ metadata: nestedMeta() }) }, env);
+  assert.equal(leaks(stdout), false, stdout);
+  assert.equal(leaks(await readFile(qFile, "utf8")), false);
+  const out = JSON.parse(stdout).hookSpecificOutput;
+  assert.equal(out.permissionDecision, "ask");
+  assert.match(out.permissionDecisionReason, /Possible duplicate of memory m1.*redacted 3 secrets/);
+  assert.equal(out.updatedInput.content, "Chose X; rotated [redacted:anthropic-key] yesterday");
+  assert.equal(out.updatedInput.metadata.list[1][1], "[redacted:anthropic-key]");
+});
+
+test("log records redacted kinds, never values", async () => {
+  const { env, logFile } = await cfgEnv();
+  await run({ session_id: "s", tool_name: "mcp__automem__store_memory", tool_input: storeInput() }, env);
+  const log = await readFile(logFile, "utf8");
+  assert.equal(leaks(log), false, log);
+  const line = log.trim().split("\n").map((l) => JSON.parse(l)).find((l) => l.decision === "allow");
+  assert.deepEqual(line.redacted, ["anthropic-key"]);
+});
+
+test("delete_memory with a secret still denies", async () => {
+  const { env } = await cfgEnv();
+  const { stdout } = await run({ session_id: "s", tool_name: "mcp__automem__delete_memory", tool_input: { memory_id: "x", content: ANT } }, env);
+  assert.equal(JSON.parse(stdout).hookSpecificOutput.permissionDecision, "deny");
+  assert.equal(leaks(stdout), false);
+});
+
+test("secret in delete memory_id or an association id denies", async () => {
+  const { env } = await cfgEnv();
+  for (const [tool_name, tool_input] of [
+    ["mcp__automem__delete_memory", { memory_id: ANT }],
+    ["mcp__automem__associate_memories", { memory1_id: "a", memory2_id: ANT, type: "RELATES_TO" }],
+    ["mcp__automem__associate_memories", { memory1_id: "a", memory2_id: "b", extra: { [ANT]: 1 } }],
+  ]) {
+    const { stdout } = await run({ session_id: "s", tool_name, tool_input }, env);
+    assert.equal(JSON.parse(stdout).hookSpecificOutput.permissionDecision, "deny", JSON.stringify(tool_input).slice(0, 40));
+    assert.equal(leaks(stdout), false);
+  }
+});
+
+test("a secret in a passthrough field is never forwarded (quoted assignment JSON hides)", async () => {
+  const { env } = await cfgEnv();
+  const pw = 'password = "S3cr3t' + 'Pass2024"';
+  for (const [tool_name, tool_input] of [
+    ["mcp__automem__store_memory", { content: "Chose X over Y", type: "Decision", tags: ["decision"], importance: 0.9, t_valid: pw }],
+    ["mcp__automem__store_memory", { content: "a plain context note", type: "Context", tags: ["misc"], importance: 0.9, t_valid: pw }],
+    ["mcp__automem__update_memory", { memory_id: "m1", content: "tweak", t_invalid: pw }],
+    ["mcp__automem__update_memory", { memory_id: ANT, content: "tweak" }],
+  ]) {
+    const { stdout } = await run({ session_id: "s", tool_name, tool_input }, env);
+    assert.equal(stdout.includes("S3cr3tPass2024") || leaks(stdout), false, stdout);
+    const out = JSON.parse(stdout).hookSpecificOutput;
+    assert.equal(out.permissionDecision, "deny", tool_name);
+    assert.match(out.permissionDecisionReason, /secret could not be safely redacted/);
+  }
+});
+
+test("an unknown field carrying a secret blocks the raw-forwarding ask", async () => {
+  const { env } = await cfgEnv();
+  const { stdout } = await run({ session_id: "s", tool_name: "mcp__automem__store_memory", tool_input: { content: "a plain context note", type: "Context", tags: ["misc"], importance: 0.9, evil: ANT } }, env);
+  assert.equal(JSON.parse(stdout).hookSpecificOutput.permissionDecision, "deny");
+  assert.equal(leaks(stdout), false);
+});
+
+test("unterminated private key in a store denies", async () => {
+  const { env } = await cfgEnv();
+  const { stdout } = await run({ session_id: "s", tool_name: "mcp__automem__store_memory", tool_input: { content: "-----BEGIN RSA " + "PRIVATE KEY-----\nMIIEowIBAAKCAQEAabcdef", type: "Decision", tags: ["decision"], importance: 0.9 } }, env);
+  const out = JSON.parse(stdout).hookSpecificOutput;
+  assert.equal(out.permissionDecision, "deny");
+  assert.match(out.permissionDecisionReason, /secret could not be safely redacted/);
+  assert.equal(stdout.includes("MIIEow"), false);
+});
+
+test("fail-closed error output never echoes a secret from malformed stdin", async () => {
+  const { code, stdout } = await runHook(hook, `{"tool_input":{"content":"${ANT}"} oops`, base);
+  assert.equal(code, 2);
+  assert.equal(JSON.parse(stdout).hookSpecificOutput.permissionDecision, "deny");
+  assert.equal(leaks(stdout), false, stdout);
+});
+
+test("a secret-assignment value's tail past the scan charset is not stored", async () => {
+  const { env } = await cfgEnv();
+  const { stdout } = await run({ session_id: "s", tool_name: "mcp__automem__store_memory", tool_input: { content: "Chose X; api_key: abcd1234" + "efgh5678#ijkl9012 done", type: "Decision", tags: ["decision"], importance: 0.9 } }, env);
+  assert.equal(stdout.includes("ijkl9012"), false, stdout);
+  const out = JSON.parse(stdout).hookSpecificOutput;
+  assert.equal(out.permissionDecision, "allow");
+  assert.equal(out.updatedInput.content, "Chose X; [redacted:secret-assignment] done");
 });

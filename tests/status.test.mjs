@@ -9,12 +9,14 @@ import { join } from "node:path";
 const status = fileURLToPath(new URL("../scripts/status.mjs", import.meta.url));
 const mockClient = new URL("./fixtures/mock-client.mjs", import.meta.url).href; // file:// URL
 
+// process.env minus AUTOMEM_CONFIG_PATH: an exported shell value must not defeat config isolation.
+function envNoConfig() { const { AUTOMEM_CONFIG_PATH, ...rest } = process.env; return rest; }
 // Env is passed exactly as given; a crash or signal fails the test instead of yielding "".
 async function statusOut(env) { const r = await runHook(status, "", env, { merge: false }); expectOk(r); return r.stdout; }
 async function statusExact(env) { return JSON.parse(await statusOut(env)); }
 
 test("status prints health and config summary as JSON", async () => {
-  const out = await statusOut({ ...process.env, AUTOMEM_SYNAPSE_TEST_CLIENT: mockClient, AUTOMEM_API_KEY: "tok" })
+  const out = await statusOut({ ...envNoConfig(), AUTOMEM_SYNAPSE_TEST_CLIENT: mockClient, AUTOMEM_API_KEY: "tok" })
   const j = JSON.parse(out);
   assert.equal(j.healthy, true);
   assert.equal(j.writePolicyMode, "safe-auto");
@@ -27,7 +29,7 @@ test("no false matcher-mismatch warning when mcpServerName is renamed (matcher i
   const dir = await mkdtemp(join(tmpdir(), "amsyn-status-"));
   const p = join(dir, "automem-synapse.json");
   await writeFile(p, JSON.stringify({ mcpServerName: "mem" }));
-  const out = await statusOut({ ...process.env, AUTOMEM_SYNAPSE_TEST_CLIENT: mockClient, AUTOMEM_API_KEY: "tok", AUTOMEM_CONFIG_PATH: p })
+  const out = await statusOut({ ...envNoConfig(), AUTOMEM_SYNAPSE_TEST_CLIENT: mockClient, AUTOMEM_API_KEY: "tok", AUTOMEM_CONFIG_PATH: p })
   const j = JSON.parse(out);
   assert.deepEqual(j.mcpServerNames, ["mem"]);
   assert.equal(j.matcherMismatch, null); // the broadened matcher covers any server, so no spurious warning
@@ -43,7 +45,7 @@ const gate = (toolUseId, decision = "allow") => ({ ts: "2026-08-10T00:00:00.000Z
 const outcome = (toolUseId, outcome, extra = {}) => ({ ts: "2026-08-10T00:00:01.000Z", hook: outcome === "failure" ? "PostToolUseFailure" : "PostToolUse", tool: "store_memory", session: "s1", toolUseId, outcome, ...extra });
 
 function runStatus(cfgPath) {
-  return statusExact({ ...process.env, AUTOMEM_SYNAPSE_TEST_CLIENT: mockClient, AUTOMEM_API_KEY: "tok", AUTOMEM_CONFIG_PATH: cfgPath });
+  return statusExact({ ...envNoConfig(), AUTOMEM_SYNAPSE_TEST_CLIENT: mockClient, AUTOMEM_API_KEY: "tok", AUTOMEM_CONFIG_PATH: cfgPath });
 }
 
 // Writes `text` as the log file (records, or a raw string for malformed input) and runs status.
@@ -177,7 +179,7 @@ test("matcherMismatch null for array config", async () => {
   const dir = await mkdtemp(join(tmpdir(), "amsyn-status-"));
   const p = join(dir, "automem-synapse.json");
   await writeFile(p, JSON.stringify({ mcpServerName: ["automem", "d9ea"] }));
-  const out = await statusOut({ ...process.env, AUTOMEM_SYNAPSE_TEST_CLIENT: mockClient, AUTOMEM_API_KEY: "tok", AUTOMEM_CONFIG_PATH: p })
+  const out = await statusOut({ ...envNoConfig(), AUTOMEM_SYNAPSE_TEST_CLIENT: mockClient, AUTOMEM_API_KEY: "tok", AUTOMEM_CONFIG_PATH: p })
   const j = JSON.parse(out);
   assert.deepEqual(j.mcpServerNames, ["automem", "d9ea"]);
   assert.equal(j.matcherMismatch, null);

@@ -9,7 +9,7 @@ This plugin recalls AutoMem memories automatically (session start + per turn) an
 
 ## Storing a memory
 Just call `mcp__automem__store_memory` as normal. The PreToolUse gate will:
-- **deny** writes containing secrets or blocked categories,
+- **redact** secrets (API keys, tokens, private keys, credential assignments) to `[redacted:<kind>]` and store the rest; it tells you which kinds it redacted. It still **denies** blocked categories, a secret it cannot safely redact (such as a private key with no END line), and any secret in `delete_memory`/`associate_memories`. With `writePolicy.secretAction: "deny"` any secret blocks the whole write,
 - **ask** you to confirm sensitive categories or likely duplicates (it returns the existing memory's ID),
 - **allow** routine writes, transparently normalizing tags/importance/type first.
 

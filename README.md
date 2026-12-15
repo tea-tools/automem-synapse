@@ -21,7 +21,7 @@ Claude Code can call AutoMem tools, but it won't reach for them unprompted. With
 
 - **Startup recall** — your working style, environment, and active projects are injected into the system prompt before the first message.
 - **Per-turn recall** — relevant memories are silently surfaced before each prompt, so the model stays oriented without being told to look.
-- **Fail-closed write gate** — every `store_memory`, `update_memory`, and `associate_memories` call passes through normalize → secret-scan → policy → dedupe before it reaches AutoMem. Secrets are blocked; duplicates are flagged; sensitive categories require confirmation.
+- **Fail-closed write gate** — every `store_memory`, `update_memory`, and `associate_memories` call passes through normalize → secret-scan → policy → dedupe before it reaches AutoMem. Secrets are redacted before the memory is stored (and you are told which kinds); duplicates are flagged; sensitive categories require confirmation.
 - **Correction provenance** — the usage skill guides Claude to link superseded memories with `associate_memories(EVOLVED_INTO)` rather than silently overwriting.
 
 ---
@@ -138,6 +138,7 @@ Any key you omit falls back to its default. Two ready-to-edit starting points ar
 | `projectDetection` | Map folder names to project tags for scoped recall |
 | `projectOverrides` | Per-project overrides for recall limits and filters |
 | `writePolicy` | Write mode, auto/confirm/blocked categories, importance threshold, dedupe |
+| `writePolicy.secretAction` | What the gate does with a secret in a memory write (default `"redact"`): `"redact"` replaces each secret with `[redacted:<kind>]` and stores the rest; `"deny"` blocks the whole write, as before |
 | `behavior` | Display mode (`hidden`/`summary`/`full`) and content-length limits |
 | `observability.logFile` | Path to the JSONL log of gate decisions **and** write outcomes (default: `~/.claude/automem-synapse.log`). `/automem-status` correlates the two over a bounded recent window; log lines written before write-outcome recording existed carry no correlation key and are reported separately rather than counted as failures |
 
@@ -154,7 +155,9 @@ Any key you omit falls back to its default. Two ready-to-edit starting points ar
 
 ## Write policy
 
-Every write is routed through: **normalize → secret-scan → policy check → dedupe → confirm or auto-store**. The gate is fail-closed: any pipeline error results in a deny, not a pass.
+Every write is routed through: **redact secrets → normalize → policy check → dedupe → confirm or auto-store**. The gate is fail-closed: any pipeline error results in a deny, not a pass.
+
+**Secrets are redacted, not blocked** (`writePolicy.secretAction`, default `"redact"`). Every secret the scanner recognizes in a `store_memory` or `update_memory` call's content, tags or metadata (nested values included) is replaced with `[redacted:<kind>]`, for example `[redacted:anthropic-key]`, and the rest of the memory is stored. A whole private-key block becomes one `[redacted:private-key]`. The gate announces it: an auto-approved write shows `automem-synapse redacted N secret(s) (kinds) before storing`, and a write that needs your confirmation says the same in its reason. Only kinds and counts are shown or logged, never the values. The dedupe query uses the redacted text. The write is still denied when redaction can't be trusted: a private key with no END line, or a secret left anywhere in the payload that would be forwarded (including fields the redactor doesn't rewrite). `delete_memory` and `associate_memories` have nothing to redact, so a secret in any of their fields, IDs included, still denies. Set `"secretAction": "deny"` to keep the old behaviour of blocking any write that contains a secret.
 
 ```json
 {
@@ -166,7 +169,8 @@ Every write is routed through: **normalize → secret-scan → policy check → 
     "minImportanceToWrite": 0.7,
     "dedupeBeforeWrite": true,
     "dedupeMinScore": 0.85,
-    "alwaysTag": ["agent:claude-code"]
+    "alwaysTag": ["agent:claude-code"],
+    "secretAction": "redact"
   }
 }
 ```

@@ -1,17 +1,25 @@
 import { loadConfig } from "./lib/config.mjs";
 import { evaluateWritePolicy, evaluateEditPolicy } from "./lib/write-policy.mjs";
-import { scanForSecrets } from "./lib/secret-scan.mjs";
+import { scanPayload, redactSecrets } from "./lib/secret-scan.mjs";
 import { parseSearchResults } from "./lib/recall.mjs";
 import { appendLog } from "./lib/log.mjs";
 import { matchWriteTool } from "./lib/write-tools.mjs";
 import { getClientFactory, readStdin } from "./lib/runtime.mjs";
 import { resolveToken, hookDeadline, redact } from "./lib/token.mjs";
 
-function emit(decision, reason, updatedInput) {
+// systemMessage is shown to the user; an allow's permissionDecisionReason is not.
+function emit(decision, reason, updatedInput, systemMessage) {
   const hookSpecificOutput = { hookEventName: "PreToolUse", permissionDecision: decision, permissionDecisionReason: reason };
   if (updatedInput) hookSpecificOutput.updatedInput = updatedInput;
-  process.stdout.write(JSON.stringify({ hookSpecificOutput }));
+  const out = { hookSpecificOutput };
+  if (systemMessage) out.systemMessage = systemMessage;
+  process.stdout.write(JSON.stringify(out));
 }
+// Kinds and a count only — never a value.
+function redactionNote(r) {
+  return r?.count ? `redacted ${r.count} secret${r.count === 1 ? "" : "s"} (${r.kinds.join(", ")})` : "";
+}
+const UNSAFE = "secret could not be safely redacted";
 function toCandidate(input) {
   return { content: input.content, type: input.type || "Context", tags: input.tags || [], importance: input.importance, confidence: input.confidence, metadata: input.metadata, category: input.category };
 }
@@ -54,6 +62,30 @@ function pick(obj, keys) {
     // anyway — it is what makes a log line greppable per session, and it is the naming the
     // recall hooks already use.
     corr = { session: event.session_id, toolUseId: event.tool_use_id };
+    const log = (fields) => appendLog(config.observability.logFile, { hook: "PreToolUse", tool: suffix, ...corr, ...fields });
+
+    // The one exit for every vetted store/update decision (allow or ask). With redactions it
+    // appends the note to the reason, forwards the sanitized `updated` on ask as well as
+    // allow (an ask without updatedInput would forward the RAW input on approval), announces
+    // the redaction to the user on allow, and logs the kinds. Without redactions the output
+    // is exactly what it was before #6.
+    const finish = (decision, reason, updated, redactions, fields = {}) => {
+      const note = redactionNote(redactions);
+      log({ decision, ...fields, ...(note && { redacted: redactions.kinds }) });
+      emit(decision, note ? `${reason}; ${note}` : reason,
+        decision === "allow" || note ? updated : undefined,
+        decision === "allow" && note ? `automem-synapse ${note} before storing` : undefined);
+      return process.exit(0);
+    };
+    // Scan what can actually reach AutoMem: `updated`, plus the raw input whenever an ask
+    // may forward it unchanged. Runs before dedupe, whose query leaves the machine.
+    const unsafeToForward = (updated, redactions) => {
+      const findings = [...scanPayload(updated), ...(redactions?.count ? [] : scanPayload(event.tool_input))];
+      if (!findings.length) return false;
+      log({ decision: "deny", reasons: [UNSAFE], findings: kindsOf(findings) });
+      emit("deny", "Blocked by automem-synapse: " + UNSAFE);
+      return true;
+    };
 
     // Mode "off" blocks ALL writes (store, update, delete, associate).
     if (config.writePolicy.mode === "off") {
@@ -64,21 +96,20 @@ function pick(obj, keys) {
 
     // update_memory can carry user content/tags → run the EDIT policy (secrets + category),
     // but not the empty-content / min-importance / dedupe checks that only fit a fresh store.
+    // The raw input goes in (not toCandidate), so fields the caller omitted stay omitted.
     if (suffix === "update_memory") {
-      const d = evaluateEditPolicy(toCandidate(event.tool_input || {}), config);
-      if (d.action === "block") { appendLog(config.observability.logFile, { hook: "PreToolUse", tool: suffix, ...corr, decision: "deny", reasons: d.reasons, findings: kindsOf(d.findings) }); emit("deny", "Blocked by automem-synapse: " + d.reasons.join("; ")); return process.exit(0); }
-      if (d.action === "confirm") { appendLog(config.observability.logFile, { hook: "PreToolUse", tool: suffix, ...corr, decision: "ask", reasons: d.reasons }); emit("ask", "Confirm edit: " + d.reasons.join("; ")); return process.exit(0); }
-      appendLog(config.observability.logFile, { hook: "PreToolUse", tool: suffix, ...corr, decision: "allow" });
-      emit("allow", "Vetted by automem-synapse (edit)", pick(event.tool_input, EDIT_FIELDS));
-      return process.exit(0);
+      const d = evaluateEditPolicy(event.tool_input || {}, config);
+      if (d.action === "block") { log({ decision: "deny", reasons: d.reasons, findings: kindsOf(d.findings) }); emit("deny", "Blocked by automem-synapse: " + d.reasons.join("; ")); return process.exit(0); }
+      const updated = pick(d.input, EDIT_FIELDS);
+      if (unsafeToForward(updated, d.redactions)) return process.exit(0);
+      if (d.action === "confirm") return finish("ask", "Confirm edit: " + d.reasons.join("; "), updated, d.redactions, { reasons: d.reasons });
+      return finish("allow", "Vetted by automem-synapse (edit)", updated, d.redactions);
     }
 
     // delete_memory / associate_memories carry no policed content → secret-scan only.
     if (suffix !== "store_memory") {
-      let meta = "";
-      try { meta = JSON.stringify(event.tool_input?.metadata || {}); } catch { /* unserializable */ }
-      const text = [event.tool_input?.content, ...(event.tool_input?.tags || []), meta].filter(Boolean).join("\n");
-      const findings = scanForSecrets(text);
+      // Every string value and key (memory_id, association IDs, …), not just content.
+      const findings = scanPayload(event.tool_input ?? {});
       if (findings.length) {
         appendLog(config.observability.logFile, { hook: "PreToolUse", tool: suffix, ...corr, decision: "deny", findings: findings.map((f) => f.kind) });
         emit("deny", `Blocked by automem-synapse: secret detected in ${suffix} payload`);
@@ -118,6 +149,19 @@ function pick(obj, keys) {
       return process.exit(0);
     }
 
+    // One sanitized input, built from the (redacted) normalized candidate before dedupe.
+    // Carry ALL normalized fields: AutoMem store takes content/type/tags/importance/metadata,
+    // so persist derived source/category/confidence inside metadata rather than dropping them.
+    // Metadata comes from n.metadata (redacted), never from the raw tool_input.
+    const n = decision.normalized;
+    const updated = {
+      ...pick(event.tool_input, STORE_PASSTHROUGH), // only known AutoMem fields survive; unknown ones are dropped
+      content: n.content, type: n.type, tags: n.tags, importance: n.importance,
+      metadata: { ...(n.metadata || {}), source: n.source, category: n.category, confidence: n.confidence },
+    };
+    const red = decision.redactions;
+    if (unsafeToForward(updated, red)) return process.exit(0);
+
     // dedupe (network; degrade gracefully on failure)
     if (config.writePolicy.dedupeBeforeWrite && candidate.content) {
       try {
@@ -130,14 +174,10 @@ function pick(obj, keys) {
         const client = createClient({ url: config.server.url, token: tok.token, timeoutMs });
         const { text } = await client.recall(decision.normalized.content, { limit: 1 });
         const hit = parseSearchResults(text).find((r) => (r.score ?? 0) >= (config.writePolicy.dedupeMinScore ?? 0.85));
-        if (hit) {
-          appendLog(config.observability.logFile, { hook: "PreToolUse", tool: suffix, ...corr, decision: "ask", dup: hit.id });
-          emit("ask", `Possible duplicate of memory ${hit.id}. Update it (mcp__${m.server}__update_memory) instead, or confirm a new store.`);
-          return process.exit(0);
-        }
+        if (hit) return finish("ask", `Possible duplicate of memory ${hit.id}. Update it (mcp__${m.server}__update_memory) instead, or confirm a new store.`, updated, red, { dup: hit.id });
       } catch (e) {
         // dedupe degrades open (local policy already passed) but the degrade is recorded, not silent.
-        appendLog(config.observability.logFile, { hook: "PreToolUse", tool: suffix, ...corr, dedupe: "degraded", error: redact(String(e), tok.token) });
+        appendLog(config.observability.logFile, { hook: "PreToolUse", tool: suffix, ...corr, dedupe: "degraded", error: redactSecrets(redact(String(e), tok.token)).text });
       }
     }
 
@@ -145,29 +185,20 @@ function pick(obj, keys) {
     // "confirm everything outside the auto categories") both require the user.
     if (decision.action === "confirm" || decision.action === "propose") {
       const lead = decision.action === "propose" ? "Not an auto-write category — confirm before storing: " : "Confirm before storing: ";
-      appendLog(config.observability.logFile, { hook: "PreToolUse", tool: suffix, ...corr, decision: "ask", action: decision.action, reasons: decision.reasons });
-      emit("ask", lead + decision.reasons.join("; "));
-      return process.exit(0);
+      return finish("ask", lead + decision.reasons.join("; "), updated, red, { action: decision.action, reasons: decision.reasons });
     }
 
-    // auto → allow with transparent normalization. Carry ALL normalized fields:
-    // AutoMem store takes content/type/tags/importance/metadata, so persist derived
-    // source/category/confidence inside metadata rather than dropping them on the floor.
-    const n = decision.normalized;
-    const updated = {
-      ...pick(event.tool_input, STORE_PASSTHROUGH), // only known AutoMem fields survive; unknown ones are dropped
-      content: n.content, type: n.type, tags: n.tags, importance: n.importance,
-      metadata: { ...(event.tool_input?.metadata || {}), source: n.source, category: n.category, confidence: n.confidence },
-    };
-    appendLog(config.observability.logFile, { hook: "PreToolUse", tool: suffix, ...corr, decision: "allow", normalized: true });
-    emit("allow", "Vetted by automem-synapse", updated);
-    process.exit(0);
+    // auto → allow with transparent normalization.
+    return finish("allow", "Vetted by automem-synapse", updated, red, { normalized: true });
   } catch (err) {
     // FAIL-CLOSED: never let an unvetted write through on error. Set the exit code
     // FIRST so the guarantee holds even if appendLog/emit themselves throw.
     process.exitCode = 2;
-    try { appendLog(config?.observability?.logFile, { hook: "PreToolUse", tool: suffix, ...corr, decision: "deny", error: redact(String(err), tok.token) }); } catch { /* ignore */ }
-    try { emit("deny", "automem-synapse gate error (fail-closed): " + redact(String(err), tok.token)); } catch { /* ignore */ }
+    // An error string can quote input (e.g. a JSON parse error), so redact secrets as well as the token.
+    let msg = "gate error";
+    try { msg = redactSecrets(redact(String(err), tok.token)).text; } catch { /* keep the generic message */ }
+    try { appendLog(config?.observability?.logFile, { hook: "PreToolUse", tool: suffix, ...corr, decision: "deny", error: msg }); } catch { /* ignore */ }
+    try { emit("deny", "automem-synapse gate error (fail-closed): " + msg); } catch { /* ignore */ }
     process.exit(2);
   }
 })();
