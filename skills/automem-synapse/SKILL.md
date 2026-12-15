@@ -19,7 +19,7 @@ When a memory is wrong or outdated, do NOT just overwrite silently:
 2. Link old → new with `mcp__automem__associate_memories` using a relationship type of `EVOLVED_INTO` (superseded) or `CONTRADICTS` (conflicting). This preserves history (archive-never-delete).
 
 ## Duplicates
-If the gate says `ask` with "possible duplicate of <id>", prefer `mcp__automem__update_memory` on that ID over creating a near-identical memory.
+If the gate says `ask` with "possible duplicate of memory <id>", prefer `mcp__automem__update_memory` on that ID over creating a near-identical memory. If it says "possible duplicate of an existing memory" (no ID: the matched ID wasn't safe to show), recall the topic first to find the memory to update.
 
 ## Debugging
 - `/automem-status` — health, connectivity, active config, log file.
