@@ -177,7 +177,8 @@ function pick(obj, keys) {
     if (config.writePolicy.dedupeBeforeWrite && candidate.content) {
       try {
         const tok = await resolveToken(config.server, deadline);
-        if (tok.error) throw new Error("token command failed: " + tok.error);
+        // A token failure has a fixed reason code (e.g. "backoff"); log it as such, like the recall hooks do.
+        if (tok.error) throw Object.assign(new Error("token"), { tokenReason: tok.error });
         // source "none": no token configured — dedupe runs anonymously, exactly as before.
         const timeoutMs = Math.min(config.turnRecall.timeoutMs, deadline - Date.now());
         if (timeoutMs <= 0) throw new Error("no time left for dedupe");
@@ -189,7 +190,7 @@ function pick(obj, keys) {
         if (hit) return finish("ask", `Possible duplicate of ${hit.id ? `memory ${hit.id}` : "an existing memory"}. Update it (mcp__${m.server}__update_memory) instead, or confirm a new store.`, updated, red, hit.id ? { dup: hit.id } : {});
       } catch (e) {
         // dedupe degrades open (local policy already passed) but the degrade is recorded, not silent.
-        appendLog(config.observability.logFile, { hook: "PreToolUse", tool: suffix, ...corr, dedupe: "degraded", error: classifyError(e) });
+        appendLog(config.observability.logFile, { hook: "PreToolUse", tool: suffix, ...corr, dedupe: "degraded", ...(e?.tokenReason ? { token: "command-failed", reason: e.tokenReason } : { error: classifyError(e) }) });
       }
     }
 

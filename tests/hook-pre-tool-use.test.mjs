@@ -253,7 +253,7 @@ test("slow command still emits a decision before the hook timeout", async () => 
   assert.ok(ms < 10000, `took ${ms} ms`); // hooks.json PreToolUse timeout is 10 s
   assert.equal(JSON.parse(stdout).hookSpecificOutput.permissionDecision, "allow");
   const degraded = (await readFile(f.log, "utf8")).trim().split("\n").map((l) => JSON.parse(l)).find((l) => l.dedupe === "degraded");
-  assert.equal(degraded.error, "timeout"); // a fixed class, not free text
+  assert.equal(degraded.reason, "timeout"); // the token command's fixed reason code, not free text
 });
 
 // ---------------------------------------------------------------------------
@@ -611,4 +611,16 @@ test("I7: a missing config keeps today's behaviour (unconfigured alias is not ou
   const env = await badCfgEnv(undefined);
   const { stdout } = await run({ session_id: "s", tool_name: "mcp__8f3c2a10-uuid__store_memory", tool_input: { content: "Chose X" } }, env);
   assert.equal(stdout.trim(), "");
+});
+
+test("M10: a dedupe skipped by token backoff logs the fixed reason, not 'other'", async () => {
+  const f = await tokenFixture(["ok", "cmdtok"]);
+  await writeFile(f.log + ".token-backoff.json", JSON.stringify({ until: Date.now() + 60000, reason: "exit" }));
+  const { stdout } = await runExact(store(), f.env);
+  assert.equal(JSON.parse(stdout).hookSpecificOutput.permissionDecision, "allow");
+  const line = (await readFile(f.log, "utf8")).trim().split("\n").map((l) => JSON.parse(l)).find((l) => l.dedupe === "degraded");
+  assert.equal(line.token, "command-failed");
+  assert.equal(line.reason, "backoff");
+  assert.equal("error" in line, false);
+  assert.equal(existsSync(f.sentinel), false);
 });
