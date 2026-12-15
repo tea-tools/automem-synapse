@@ -49,7 +49,7 @@ function unit(rnd, mk) {
   }
 }
 // Nested / overlapping: an anchor head wrapping another unit, no separator in between.
-const HEADS = ["Bearer ", "password=", 'token="', 'api_key\\":\\"', "secret=a1b2c3d4e5/password="];
+const HEADS = ["Bearer ", "password=", 'token="', 'api_key\\":\\"', "secret=a1b2c3d4e5/password=", JWT_HEAD, JWT_HEAD + JWT_HEAD, BEGIN + "\n"];
 
 function generate(n) {
   const rnd = prng(0x5eed2026);
@@ -73,24 +73,29 @@ function generate(n) {
 }
 
 // Every Codex repro from the three reviews (final-review, final-rereview, final-rereview2),
-// with its leaking suffix renamed to a marker. "PRIVATE" / "opaque123456" were the known
-// tokens in two of them; here the token is TOKEN, so they appear as plain overlap cases.
+// each with its own known token and its leaking suffix renamed to a marker.
 const REPROS = [
-  `Bearer ${BEGIN}\nMARKERr1\n`,
-  '{"password":"sample123456\\"MARKERr2"}',
-  'password="sample123456\nMARKERr3"',
-  `password="sample123456"`,
-  `${BEGIN}\nMARKERr4`,
-  `password=${TOKEN}MARKERr5`,
-  'password=sample123456,password="second123456 MARKERr6"',
-  "Bearer abc,Bearer MARKERr7",
-  "-eyJhbGciOiJIUzI1NiJ9." + "eyJzdWIiOiIxMjMifQ.abc123MARKERr8",
-  "Bearer Bearer MARKERr9",
-  'password=sample123456/password="second123456 MARKERr10"',
-  `[redacted:${TOKEN}] ok`, // N6: the token itself is the planted value
+  [`Bearer ${BEGIN}\nMARKERr1\n`, TOKEN], // review 1 #1
+  ['{"password":"sample123456\\"MARKERr2"}', TOKEN], // review 1 #2
+  ['password="sample123456\nMARKERr3"', TOKEN],
+  ['password="sample123456MARKERr4"', TOKEN], // review 1 #5 (escaped on the JSON wire)
+  [`${BEGIN}\nMARKERr5`, "PRIVATE"], // rereview 1 N1
+  ["password=opaque123456MARKERr6", "opaque123456"], // rereview 1 N1
+  ['password=sample123456,password="second123456 MARKERr7"', TOKEN], // rereview 1 N2
+  ["Bearer abc,Bearer MARKERr8", TOKEN], // rereview 1 N2
+  ["-eyJhbGciOiJIUzI1NiJ9." + "eyJzdWIiOiIxMjMifQ.abc123MARKERr9", TOKEN], // rereview 1 N3
+  ["Bearer Bearer MARKERr10", TOKEN], // rereview 2 N2
+  ['password=sample123456/password="second123456 MARKERr11"', TOKEN], // rereview 2 N2
+  [`[redacted:${TOKEN}] ok`, TOKEN], // rereview 2 N6: the token itself is the planted value
+];
+// Repros that exist only as recall wire shapes.
+const RECALL_REPROS = [
+  [JSON.stringify({ 'password="sample123456MARKERk1"': "x" }), TOKEN], // rereview 1 N4: unsafe key
+  [JSON.stringify({ ['k opaque"123456']: "x" }), 'opaque"123456'], // rereview 1 N4: token in a key
+  [JSON.stringify([{ id: "sk-ant-" + "api03MARKERid1abcdefghij", content: "fine", score: 0.99 }]), TOKEN], // review 1 #3: unsafe ID
 ];
 
-const leaks = (out) => /MARKER/.test(out) || out.includes(TOKEN);
+const leaks = (out, token = TOKEN) => /MARKER/.test(out) || out.includes(token);
 const recallShapes = (s) => [
   JSON.stringify([{ id: "m1", content: s, tags: ["t"], score: 0.9 }]),
   JSON.stringify({ result: s }),
@@ -98,21 +103,26 @@ const recallShapes = (s) => [
   s,
 ];
 
-function check(s) {
-  const r = redactSecrets(s, TOKEN);
-  if (!r.fatal) assert.ok(!leaks(r.text), `redactSecrets leaked: ${JSON.stringify(s)} -> ${JSON.stringify(r.text)}`);
-  for (const cfg of [BASE, DENY]) {
+function check(s, token = TOKEN) {
+  const r = redactSecrets(s, token);
+  if (!r.fatal) assert.ok(!leaks(r.text, token), `redactSecrets leaked: ${JSON.stringify(s)} -> ${JSON.stringify(r.text)}`);
+  for (const base of [BASE, DENY]) {
+    const cfg = { ...base, server: { token } };
     const d = evaluateWritePolicy({ content: s, type: "Decision", tags: ["technical-decision"], importance: 0.9 }, cfg);
-    if (d.action !== "block") assert.ok(!leaks(JSON.stringify(d.normalized)), `write (${cfg.writePolicy.secretAction}) leaked: ${JSON.stringify(s)}`);
+    if (d.action !== "block") assert.ok(!leaks(JSON.stringify(d.normalized), token), `write (${cfg.writePolicy.secretAction}) leaked: ${JSON.stringify(s)}`);
   }
   for (const raw of recallShapes(s)) {
-    const p = parseRecall(raw, TOKEN);
-    assert.ok(!leaks(JSON.stringify(p.memories)), `recall leaked: ${JSON.stringify(raw)}`);
+    const p = parseRecall(raw, token);
+    assert.ok(!leaks(JSON.stringify(p.memories), token), `recall leaked: ${JSON.stringify(raw)}`);
   }
 }
 
 test("W3 property: seeded Codex repros fail closed or leave no marker", () => {
-  for (const s of REPROS) check(s);
+  for (const [s, token] of REPROS) check(s, token);
+  for (const [raw, token] of RECALL_REPROS) {
+    const p = parseRecall(raw, token);
+    assert.ok(!leaks(JSON.stringify(p.memories), token), `recall leaked: ${raw}`);
+  }
 });
 
 test("W3 property: 400 seeded planted-marker cases fail closed or leave no marker", () => {

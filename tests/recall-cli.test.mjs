@@ -95,3 +95,9 @@ test("N5: /automem-recall on adversarial Found text stays fast (100 KB)", async 
     assert.ok(Date.now() - t < 2000, `took ${Date.now() - t} ms`); // includes node startup
   }
 });
+
+test("W3: /automem-recall withholds plain text with ambiguous overlapping credentials", async () => {
+  const out = await cliWith("note Bearer Bearer privateTail");
+  assert.equal(out.includes("privateTail"), false, out);
+  assert.match(out, /withheld/);
+});

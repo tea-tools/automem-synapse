@@ -431,3 +431,11 @@ test("W3: the anchor pass stays linear (100 KB)", () => {
     assert.ok(Date.now() - t < 1000, `took ${Date.now() - t} ms on ${s.slice(0, 16)}`);
   }
 });
+
+test("W3: a JWT starting inside the previous JWT match is found and merged", () => {
+  const h = "eyJhbGciOiJIUzI1NiJ9.";
+  for (const s of [h + h + "eyJzdWIiOiIxMjMifQ.MARKERsig", h + h + h + "eyJzdWIiOiIxMjMifQ.MARKERsig"]) {
+    const r = redactSecrets(s);
+    assert.equal(r.text.includes("MARKER"), false, r.text);
+  }
+});

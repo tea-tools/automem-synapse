@@ -172,7 +172,9 @@ export function redactSecrets(input, token) {
   };
   for (const p of REDACT_PATTERNS) {
     if (p.find) {
-      for (let m = p.find(text, 0); m; m = p.find(text, m.index + m[0].length)) spans.push({ start: m.index, end: m.index + m[0].length, kinds: [p.kind] });
+      // Resume after the first segment, not the whole match: a JWT starting at segment 2 or 3
+      // of this one would otherwise be skipped and its later segments left behind.
+      for (let m = p.find(text, 0); m; m = p.find(text, m.index + m[0].indexOf("."))) spans.push({ start: m.index, end: m.index + m[0].length, kinds: [p.kind] });
       continue;
     }
     if (!p.regex) continue;
