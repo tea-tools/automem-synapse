@@ -327,3 +327,12 @@ test("I6: unclosed quotes and backslashes stay linear (400 KB)", () => {
   redactSecrets("Bearer abc,".repeat(9000));
   assert.ok(Date.now() - t < 1000, `took ${Date.now() - t} ms`);
 });
+
+test("I6: dash-joined eyJ runs stay linear in the JWT rule (100 KB)", () => {
+  const s = "eyJ-".repeat(25000);
+  const t = Date.now();
+  redactSecrets(s);
+  scanForSecrets(s);
+  assert.ok(Date.now() - t < 1000, `took ${Date.now() - t} ms`);
+  assert.ok(hasSecrets("x eyJhbGciOiJIUzI1NiJ9." + "eyJzdWIiOiIxIn0.abc_DEF-123"), "a real JWT is still caught");
+});

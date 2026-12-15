@@ -71,7 +71,7 @@ function parseRaw(raw, token) {
       if (!raw) return;
       // A key body is base64, which can never start a "N. " record line, so it stays in its
       // header's record: drop that record whole.
-      if (raw.includes(UNTERMINATED)) { withheld++; return; }
+      if (r.fatal && raw.includes(UNTERMINATED)) { withheld++; return; }
       const idMatch = raw.match(/(?:^|\n)ID:\s*([^\s]+)/i);
       const scoreMatch = raw.match(/\bscore=([0-9.]+)/i);
       const firstLine = raw.split("\n")[0] || raw;

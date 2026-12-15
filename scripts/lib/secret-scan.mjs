@@ -16,7 +16,7 @@ const SECRET_PATTERNS = [
   { kind: "aws-access-key", regex: /\bAKIA[0-9A-Z]{16}\b/ },
   { kind: "google-api-key", regex: /\bAIza[0-9A-Za-z_-]{35}/ },
   { kind: "slack-token", regex: /\bxox[baprs]-[A-Za-z0-9-]{10,}/ },
-  { kind: "jwt", regex: /\beyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/ },
+  { kind: "jwt", regex: /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/ },
   // Catch-all for credential formats the specific rules above don't know. It is the
   // only rule keyed on the *word* rather than the value's shape, so it is the only one
   // that can fire on ordinary prose — and this plugin stores memories ABOUT engineering,
