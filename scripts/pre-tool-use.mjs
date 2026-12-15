@@ -1,6 +1,6 @@
 import { loadConfig } from "./lib/config.mjs";
 import { evaluateWritePolicy, evaluateEditPolicy } from "./lib/write-policy.mjs";
-import { scanPayload } from "./lib/secret-scan.mjs";
+import { scanPayload, containsToken } from "./lib/secret-scan.mjs";
 import { classifyError } from "./lib/error-class.mjs";
 import { parseSearchResults } from "./lib/recall.mjs";
 import { appendLog } from "./lib/log.mjs";
@@ -79,8 +79,10 @@ function pick(obj, keys) {
     };
     // Scan what can actually reach AutoMem: `updated`, plus the raw input whenever an ask
     // may forward it unchanged. Runs before dedupe, whose query leaves the machine.
+    // The token known without spawning (env/config) counts as a secret on every path too.
+    const scan = (v) => [...scanPayload(v), ...(containsToken(v, config.server.token) ? [{ kind: "token" }] : [])];
     const unsafeToForward = (updated, redactions) => {
-      const findings = [...scanPayload(updated), ...(redactions?.count ? [] : scanPayload(event.tool_input))];
+      const findings = [...scan(updated), ...(redactions?.count ? [] : scan(event.tool_input))];
       if (!findings.length) return false;
       log({ decision: "deny", reasons: [UNSAFE], findings: kindsOf(findings) });
       emit("deny", "Blocked by automem-synapse: " + UNSAFE);
@@ -109,7 +111,7 @@ function pick(obj, keys) {
     // delete_memory / associate_memories carry no policed content → secret-scan only.
     if (suffix !== "store_memory") {
       // Every string value and key (memory_id, association IDs, …), not just content.
-      const findings = scanPayload(event.tool_input ?? {});
+      const findings = scan(event.tool_input ?? {});
       if (findings.length) {
         appendLog(config.observability.logFile, { hook: "PreToolUse", tool: suffix, ...corr, decision: "deny", findings: findings.map((f) => f.kind) });
         emit("deny", `Blocked by automem-synapse: secret detected in ${suffix} payload`);

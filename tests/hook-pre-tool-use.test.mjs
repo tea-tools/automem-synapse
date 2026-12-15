@@ -537,3 +537,52 @@ test("C2: multiline quoted value leaves no second-line tail", async () => {
   const { stdout } = await run({ session_id: "s", tool_name: "mcp__automem__store_memory", tool_input: { content, type: "Decision", tags: ["decision"], importance: 0.9 } }, env);
   assert.equal(stdout.includes("secondLineTail"), false, stdout);
 });
+
+// I4 (writes): the exact token, when known from env/config (never by spawning a command).
+const WTOK = "Zq9" + "opaqueTokenValue_77";
+const storeTok = (extra = {}) => ({ content: `Chose X; the key was ${WTOK} once`, type: "Decision", tags: ["decision"], importance: 0.9, ...extra });
+
+test("I4: a known token in a store is redacted, announced, and kept out of the dedupe query", async () => {
+  const qFile = join(await mkdtemp(join(tmpdir(), "amsyn-q-")), "q.txt");
+  const { env } = await cfgEnv({}, { AUTOMEM_API_KEY: WTOK, AUTOMEM_SYNAPSE_TEST_CLIENT: recordClient, MOCK_QUERY_OUT: qFile });
+  const { stdout } = await run({ session_id: "s", tool_name: "mcp__automem__store_memory", tool_input: storeTok({ metadata: { note: WTOK } }) }, env);
+  assert.equal(stdout.includes(WTOK), false, stdout);
+  assert.equal((await readFile(qFile, "utf8")).includes(WTOK), false);
+  const j = JSON.parse(stdout);
+  assert.equal(j.hookSpecificOutput.permissionDecision, "allow");
+  assert.equal(j.hookSpecificOutput.updatedInput.content, "Chose X; the key was [redacted:token] once");
+  assert.match(j.systemMessage, /redacted 2 secrets \(token\)/);
+});
+
+test("I4: a token-only redaction on an ask still forwards the redacted input", async () => {
+  const { env } = await cfgEnv({}, { AUTOMEM_API_KEY: WTOK });
+  const { stdout } = await run({ session_id: "s", tool_name: "mcp__automem__store_memory", tool_input: storeTok({ type: "Context", tags: [] }) }, env);
+  const out = JSON.parse(stdout).hookSpecificOutput;
+  assert.equal(out.permissionDecision, "ask");
+  assert.equal(stdout.includes(WTOK), false, stdout);
+  assert.match(out.updatedInput.content, /\[redacted:token\]/);
+});
+
+test("I4: a known token denies under secretAction deny, in delete/associate IDs, and in passthrough fields", async () => {
+  const deny = await cfgEnv(denyCfg, { AUTOMEM_API_KEY: WTOK });
+  const plain = await cfgEnv({}, { AUTOMEM_API_KEY: WTOK });
+  for (const [env, tool_name, tool_input] of [
+    [deny.env, "mcp__automem__store_memory", storeTok()],
+    [deny.env, "mcp__automem__update_memory", { memory_id: "m1", content: "x " + WTOK }],
+    [plain.env, "mcp__automem__delete_memory", { memory_id: WTOK }],
+    [plain.env, "mcp__automem__associate_memories", { memory1_id: "a", memory2_id: WTOK, type: "RELATES_TO" }],
+    [plain.env, "mcp__automem__store_memory", storeTok({ content: "Chose X over Y", t_valid: WTOK })],
+  ]) {
+    const { stdout } = await run({ session_id: "s", tool_name, tool_input }, env);
+    assert.equal(JSON.parse(stdout).hookSpecificOutput.permissionDecision, "deny", `${tool_name} ${JSON.stringify(tool_input)}`);
+    assert.equal(stdout.includes(WTOK), false);
+  }
+});
+
+test("I4: update_memory with a known token is redacted", async () => {
+  const { env } = await cfgEnv({}, { AUTOMEM_API_KEY: WTOK });
+  const { stdout } = await run({ session_id: "s", tool_name: "mcp__automem__update_memory", tool_input: { memory_id: "m1", content: "now " + WTOK } }, env);
+  const out = JSON.parse(stdout).hookSpecificOutput;
+  assert.equal(stdout.includes(WTOK), false, stdout);
+  assert.equal(out.updatedInput.content, "now [redacted:token]");
+});

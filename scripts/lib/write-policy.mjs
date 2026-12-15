@@ -1,5 +1,5 @@
 // Ported/adapted from pi-automem-bridge/src/write-policy.ts
-import { scanForSecrets, scanPayload, redactDeep } from "./secret-scan.mjs";
+import { scanForSecrets, scanPayload, redactDeep, containsToken } from "./secret-scan.mjs";
 
 const VALID_TYPES = new Set(["Decision", "Pattern", "Preference", "Style", "Habit", "Insight", "Context"]);
 
@@ -27,9 +27,11 @@ export function normalizeCandidate(input, config) {
 // case-sensitive key shape, then re-scans the result. A residual finding or an
 // unterminated private key blocks: we never forward what we failed to clean.
 const UNSAFE = "secret could not be safely redacted";
-function redactCandidate(input, wp) {
+// token: config.server.token (env or config, never a spawned command); its exact occurrences
+// are redacted as [redacted:token] like any other secret, and found as kind "token" under deny.
+function redactCandidate(input, wp, token) {
   if (wp.secretAction === "deny") return { input, redactions: { kinds: [], count: 0 }, fatal: null };
-  const acc = { kinds: [], count: 0, fatal: null };
+  const acc = { kinds: [], count: 0, fatal: null, token };
   const out = { ...input };
   // Every field that can reach the forwarded payload, redacted BEFORE normalization lowercases
   // category/tags (lowercasing hides AKIA…/AIza…/eyJ… from the final scan).
@@ -39,7 +41,8 @@ function redactCandidate(input, wp) {
 export function evaluateWritePolicy(rawInput, config) {
   const wp = config.writePolicy || {};
   const beh = config.behavior || {};
-  const { input, redactions, fatal } = redactCandidate(rawInput, wp);
+  const token = config.server?.token;
+  const { input, redactions, fatal } = redactCandidate(rawInput, wp, token);
   const normalized = normalizeCandidate(input, config);
   const reasons = [];
 
@@ -48,7 +51,7 @@ export function evaluateWritePolicy(rawInput, config) {
     try { metadataText = "\n" + JSON.stringify(normalized.metadata); } catch { /* unserializable */ }
   }
   // scanPayload also sees key/value credentials ({ password: "…" }) the serialized scan misses.
-  const findings = [...scanForSecrets(normalized.content + "\n" + normalized.tags.join("\n") + metadataText), ...scanPayload(normalized.metadata ?? {})];
+  const findings = [...scanForSecrets(normalized.content + "\n" + normalized.tags.join("\n") + metadataText), ...scanPayload(normalized.metadata ?? {}), ...tokenFinding(normalized, token)];
   const mode = wp.mode || "propose";
   const preferredMax = beh.preferredContentLength || 500;
   const hardMax = beh.maxContentLength || 2000;
@@ -84,7 +87,8 @@ export function evaluateEditPolicy(rawInput, config) {
   const wp = config.writePolicy || {};
   const beh = config.behavior || {};
   if (wp.mode === "off") return { action: "block", reasons: ["write policy mode is off"], findings: [], redactions: { kinds: [], count: 0 } };
-  const { input, redactions, fatal } = redactCandidate(rawInput, wp);
+  const token = config.server?.token;
+  const { input, redactions, fatal } = redactCandidate(rawInput, wp, token);
   const done = (action, reasons, findings) => ({ action, reasons, findings, input, redactions });
   const tags = (input.tags || []).map((t) => String(t).trim().toLowerCase());
   const norm = { ...input, tags, category: (input.category || inferCategory(input.type || "Context", tags)).toLowerCase() };
@@ -95,7 +99,7 @@ export function evaluateEditPolicy(rawInput, config) {
   // update allow-path). null/undefined → "" (omitting content is valid for an edit).
   const contentStr = typeof input.content === "string" ? input.content
     : input.content == null ? "" : safeStringify(input.content);
-  const findings = [...scanForSecrets(contentStr + "\n" + tags.join("\n") + metadataText), ...scanPayload(input.metadata ?? {})];
+  const findings = [...scanForSecrets(contentStr + "\n" + tags.join("\n") + metadataText), ...scanPayload(input.metadata ?? {}), ...tokenFinding(input, token)];
   if (findings.length > 0 || fatal) return done("block", [wp.secretAction === "deny" ? "secret/privacy scanner found blocked content" : UNSAFE], findings);
   // Same hard length cap the store path enforces — an edit must not be a back door around it.
   if (contentStr.length > (beh.maxContentLength || 2000)) {
@@ -106,6 +110,9 @@ export function evaluateEditPolicy(rawInput, config) {
   return done("allow", [], findings);
 }
 
+function tokenFinding(value, token) {
+  return containsToken(value, token) ? [{ kind: "token", match: "[redacted]" }] : [];
+}
 function isBlockedCategory(c, wp) {
   const s = new Set((wp.blockedCategories || []).map((x) => x.toLowerCase()));
   return s.has(c.category || "") || c.tags.some((t) => s.has(t));
