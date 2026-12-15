@@ -171,6 +171,29 @@ test("dup hint names the matched server", async () => {
   assert.ok(out.permissionDecisionReason.includes("mcp__d9ea__update_memory"));
 });
 
+test("second alias gates update, delete and associate", async () => {
+  const cfg = { mcpServerName: ["automem", "uuid-x"] };
+  const upd = await run({ session_id: "s", tool_name: "mcp__uuid-x__update_memory", tool_input: { memory_id: "m1", content: "Chose X over Y", tags: ["decision"] } }, await aliasEnv({}, cfg));
+  assert.equal(JSON.parse(upd.stdout).hookSpecificOutput.permissionDecision, "allow");
+  const assoc = await run({ session_id: "s", tool_name: "mcp__uuid-x__associate_memories", tool_input: { memory1_id: "a", memory2_id: "b", type: "RELATES_TO" } }, await aliasEnv({}, cfg));
+  assert.equal(JSON.parse(assoc.stdout).hookSpecificOutput.permissionDecision, "allow");
+
+  // A clean delete is intentionally no-opinion: empty stdout, and the log records it.
+  const dir = await mkdtemp(join(tmpdir(), "amsyn-alias-"));
+  const logFile = join(dir, "synapse.log");
+  const cfgPath = join(dir, "automem-synapse.json");
+  await writeFile(cfgPath, JSON.stringify({ ...cfg, observability: { logFile } }));
+  const env = { ...base, AUTOMEM_CONFIG_PATH: cfgPath };
+  const del = await run({ session_id: "s", tool_name: "mcp__uuid-x__delete_memory", tool_input: { memory_id: "m1" } }, env);
+  assert.equal(del.stdout.trim(), "");
+  const lines = (await readFile(logFile, "utf8")).trim().split("\n").map((l) => JSON.parse(l));
+  assert.ok(lines.some((l) => l.tool === "delete_memory" && l.decision === "no-opinion"));
+
+  // A secret-bearing delete still denies.
+  const secret = await run({ session_id: "s", tool_name: "mcp__uuid-x__delete_memory", tool_input: { memory_id: "api_key=abcdefghij" + "klmnopqrstuvwx" } }, env);
+  assert.equal(JSON.parse(secret.stdout).hookSpecificOutput.permissionDecision, "deny");
+});
+
 // ---------------------------------------------------------------------------
 // Dedupe token from server.tokenCommand. The child env is passed exactly as
 // built — AUTOMEM_API_KEY is absent.

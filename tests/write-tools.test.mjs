@@ -9,6 +9,10 @@ test("matchWriteTool returns server and suffix for the first matching name", () 
   assert.equal(matchWriteTool(undefined, ["automem"]), null);
 });
 
+test("overlapping names resolve to the matching server", () => {
+  assert.deepEqual(matchWriteTool("mcp__a__b__store_memory", ["a", "a__b"]), { server: "a__b", suffix: "store_memory" });
+});
+
 test("matcherMismatch null when the matcher fires for every name", () => {
   assert.equal(matcherMismatch("mcp__.*__store_memory", ["automem", "d9ea"]), null);
 });
