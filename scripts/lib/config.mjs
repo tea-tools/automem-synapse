@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { validCommand } from "./token.mjs";
 
+// shortcut: tokenCommandBackoffMs 300000 (5 min) is a judgement call between hook stalls and recovery delay; tune if real failures show a better period.
 export const DEFAULTS = {
   mcpServerName: "automem",
   server: { url: "https://mcp-automem-production-650a.up.railway.app/mcp", tokenEnv: "AUTOMEM_API_KEY", token: "", tokenCommandBackoffMs: 300000 },

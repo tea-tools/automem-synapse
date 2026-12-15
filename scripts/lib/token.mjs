@@ -32,7 +32,7 @@ function backoffMs(server) {
 function backoffActive(server, ms) {
   try {
     const m = JSON.parse(readFileSync(server.tokenBackoffFile, "utf8"));
-    // An `until` further out than one backoff period (clock change, hand edit) is ignored.
+    // shortcut: an `until` beyond one backoff period (clock change, hand edit) is ignored; the cap is a judgement call, revisit if markers ever carry their own period.
     return Number.isFinite(m?.until) && RUNTIME_FAILURES.has(m.reason) && m.until > Date.now() && m.until <= Date.now() + ms;
   } catch { return false; }
 }
