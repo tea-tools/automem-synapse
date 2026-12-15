@@ -1,5 +1,5 @@
 // Ported/adapted from pi-automem-bridge/src/write-policy.ts
-import { scanForSecrets, redactSecrets } from "./secret-scan.mjs";
+import { scanForSecrets, redactSecrets, scanPayload, isCredentialPair } from "./secret-scan.mjs";
 
 const VALID_TYPES = new Set(["Decision", "Pattern", "Preference", "Style", "Habit", "Insight", "Context"]);
 
@@ -34,6 +34,12 @@ function redactCandidate(input, wp) {
   for (const k of ["content", "tags", "metadata"]) if (out[k] != null) out[k] = redactDeep(out[k], acc);
   return { input: out, redactions: { kinds: acc.kinds, count: acc.count }, fatal: acc.fatal };
 }
+// { "password": "S3cr3t..." }: the key is kept, the value goes.
+function redactPair(acc) {
+  if (!acc.kinds.includes("secret-assignment")) acc.kinds.push("secret-assignment");
+  acc.count += 1;
+  return "[redacted:secret-assignment]";
+}
 function redactDeep(v, acc) {
   if (typeof v === "string") {
     const r = redactSecrets(v);
@@ -44,7 +50,7 @@ function redactDeep(v, acc) {
   }
   if (v === null || typeof v === "number" || typeof v === "boolean") return v;
   if (Array.isArray(v)) return v.map((x) => redactDeep(x, acc));
-  if (Object.getPrototypeOf(v) === Object.prototype) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, redactDeep(x, acc)]));
+  if (Object.getPrototypeOf(v) === Object.prototype) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, isCredentialPair(k, x) ? redactPair(acc) : redactDeep(x, acc)]));
   return redactDeep(safeStringify(v), acc); // any other shape is serialized, never forwarded unscanned
 }
 
@@ -59,7 +65,8 @@ export function evaluateWritePolicy(rawInput, config) {
   if (normalized.metadata) {
     try { metadataText = "\n" + JSON.stringify(normalized.metadata); } catch { /* unserializable */ }
   }
-  const findings = scanForSecrets(normalized.content + "\n" + normalized.tags.join("\n") + metadataText);
+  // scanPayload also sees key/value credentials ({ password: "…" }) the serialized scan misses.
+  const findings = [...scanForSecrets(normalized.content + "\n" + normalized.tags.join("\n") + metadataText), ...scanPayload(normalized.metadata ?? {})];
   const mode = wp.mode || "propose";
   const preferredMax = beh.preferredContentLength || 500;
   const hardMax = beh.maxContentLength || 2000;
@@ -106,7 +113,7 @@ export function evaluateEditPolicy(rawInput, config) {
   // update allow-path). null/undefined → "" (omitting content is valid for an edit).
   const contentStr = typeof input.content === "string" ? input.content
     : input.content == null ? "" : safeStringify(input.content);
-  const findings = scanForSecrets(contentStr + "\n" + tags.join("\n") + metadataText);
+  const findings = [...scanForSecrets(contentStr + "\n" + tags.join("\n") + metadataText), ...scanPayload(input.metadata ?? {})];
   if (findings.length > 0 || fatal) return done("block", [wp.secretAction === "deny" ? "secret/privacy scanner found blocked content" : UNSAFE], findings);
   // Same hard length cap the store path enforces — an edit must not be a back door around it.
   if (contentStr.length > (beh.maxContentLength || 2000)) {

@@ -1,4 +1,7 @@
 // Ported from pi-automem-bridge/src/secret-scan.ts
+// The two halves of the secret-assignment rule, shared with isCredentialPair (key/value pairs).
+const CRED_WORD = String.raw`(?:api[_-]?key|token|secret|password|passwd|credential)s?`;
+const CRED_VALUE = String.raw`(?!<|your[-_]|example|placeholder|xxx|\.\.\.|\{\{|REDACTED)(?:(?=[A-Za-z0-9_\-\/+=.]*[0-9])[A-Za-z0-9_\-\/+=.]{10,}|[A-Za-z0-9_\-\/+=.]{16,})`;
 const SECRET_PATTERNS = [
   { kind: "private-key", regex: /-----BEGIN\s+(?:RSA\s+|EC\s+|OPENSSH\s+)?PRIVATE\s+KEY-----/i },
   { kind: "bearer-token", regex: /\bBearer\s+[A-Za-z0-9._~+\/-]+=*/i },
@@ -31,7 +34,7 @@ const SECRET_PATTERNS = [
   // Trade accepted: a short, all-lowercase, dictionary-word credential is no longer caught
   // HERE. The 11 shape-based rules above still catch every known token format regardless of
   // assignment syntax, and a test asserts that explicitly.
-  { kind: "secret-assignment", regex: /\b(?:api[_-]?key|token|secret|password|passwd|credential)s?\b\s*[:=]\s*['"]?(?!<|your[-_]|example|placeholder|xxx|\.\.\.|\{\{|REDACTED)(?:(?=[A-Za-z0-9_\-\/+=.]*[0-9])[A-Za-z0-9_\-\/+=.]{10,}|[A-Za-z0-9_\-\/+=.]{16,})/i },
+  { kind: "secret-assignment", regex: new RegExp(`\\b${CRED_WORD}\\b\\s*[:=]\\s*['"]?${CRED_VALUE}`, "i") },
   { kind: "connection-string", regex: /\b(?:postgres|mysql|mongodb|redis):\/\/[^\s]+/i },
 ];
 
@@ -101,15 +104,28 @@ export function redactSecrets(input) {
   return { text: out, kinds, count: merged.length, fatal: PRIVATE_KEY_HEADER.test(out) ? "private-key-unterminated" : null };
 }
 
+// A credential split across an object key and its value, e.g. { "db_password": "S3cr3t..." }:
+// the key holds a credential word as a whole word (camelCase split, so "apiKey" counts) and
+// the value passes the same value test as the secret-assignment rule.
+const KEY_WORD = new RegExp(`(?:^|[^a-z0-9])${CRED_WORD}(?:$|[^a-z0-9])`);
+const VALUE_START = new RegExp(`^['"]?${CRED_VALUE}`, "i");
+export function isCredentialPair(key, value) {
+  return typeof value === "string" && KEY_WORD.test(String(key).replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase()) && VALUE_START.test(value);
+}
+
 // Scan every string value and every object key, then the serialized whole. The recursive
 // pass matters: JSON escaping (\") hides quoted assignments from the serialized scan.
 export function scanPayload(value) {
-  const parts = [];
+  const parts = [], pairs = [];
   (function walk(v) {
     if (typeof v === "string") parts.push(v);
     else if (Array.isArray(v)) v.forEach(walk);
-    else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) { parts.push(k); walk(x); }
+    else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) {
+      parts.push(k);
+      if (isCredentialPair(k, x)) pairs.push({ kind: "secret-assignment", match: "[redacted]" });
+      walk(x);
+    }
   })(value);
   try { parts.push(JSON.stringify(value) ?? ""); } catch { parts.push(String(value)); }
-  return parts.flatMap((p) => scanForSecrets(p));
+  return [...pairs, ...parts.flatMap((p) => scanForSecrets(p))];
 }

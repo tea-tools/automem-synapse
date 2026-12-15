@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { scanForSecrets, redactSecrets, scanPayload } from "../scripts/lib/secret-scan.mjs";
+import { scanForSecrets, redactSecrets, scanPayload, isCredentialPair } from "../scripts/lib/secret-scan.mjs";
 
 const hasSecrets = (text) => scanForSecrets(text).length > 0;
 
@@ -180,4 +180,25 @@ test("secret-assignment redaction takes the whole value, not just the charset pr
     assert.equal(r.text, want, input);
     assert.deepEqual(scanForSecrets(r.text), []);
   }
+});
+
+// ── credential as an object key/value pair ────────────────────────────────────
+const PW = () => "S3cr3tPass" + "2024";
+test("isCredentialPair: credential word in the key, credential-shaped value", () => {
+  assert.equal(isCredentialPair("password", PW()), true);
+  assert.equal(isCredentialPair("db_password", PW()), true);
+  assert.equal(isCredentialPair("apiKey", "abcdEFGH" + "12345678"), true);
+  assert.equal(isCredentialPair("API_TOKENS", "correcthorse" + "batterystaple"), true);
+  assert.equal(isCredentialPair("password", "your-password"), false, "placeholder");
+  assert.equal(isCredentialPair("token_count", "12"), false, "too short");
+  assert.equal(isCredentialPair("note", PW()), false, "key is not a credential word");
+  assert.equal(isCredentialPair("passwordless", PW()), false, "word must be whole");
+  assert.equal(isCredentialPair("password", 12345678901234), false, "non-string value");
+});
+
+test("scanPayload finds a key/value credential, nested and in arrays", () => {
+  assert.deepEqual(scanPayload({ password: PW() }).map((f) => f.kind), ["secret-assignment"]);
+  assert.ok(scanPayload({ db: { apiKey: "abcdEFGH" + "12345678" } }).length > 0);
+  assert.ok(scanPayload({ list: [{ secret: PW() }] }).length > 0);
+  assert.deepEqual(scanPayload({ password: "your-password", token_count: "12" }), []);
 });

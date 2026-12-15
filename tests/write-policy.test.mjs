@@ -140,3 +140,33 @@ test("unredactable private key blocks", () => {
   assert.equal(e.action, "block");
   assert.ok(e.reasons.includes("secret could not be safely redacted"));
 });
+
+// ── credential stored as a metadata key/value pair ────────────────────────────
+const PW = () => "S3cr3tPass" + "2024";
+const pairMeta = () => ({ password: PW(), db: { apiKey: "abcdEFGH" + "12345678" }, list: [{ secret: PW() }, "ok"], placeholder: { password: "your-password" }, token_count: "12" });
+
+test("metadata key/value credentials are redacted, keys kept, placeholders untouched", () => {
+  const d = evaluateWritePolicy({ content: "Chose X over Y", type: "Decision", tags: ["decision"], importance: 0.9, metadata: pairMeta() }, CONFIG);
+  assert.equal(d.action, "auto", d.reasons.join("; "));
+  const m = d.normalized.metadata;
+  assert.equal(m.password, "[redacted:secret-assignment]");
+  assert.equal(m.db.apiKey, "[redacted:secret-assignment]");
+  assert.equal(m.list[0].secret, "[redacted:secret-assignment]");
+  assert.equal(m.list[1], "ok");
+  assert.equal(m.placeholder.password, "your-password");
+  assert.equal(m.token_count, "12");
+  assert.deepEqual(d.redactions, { kinds: ["secret-assignment"], count: 3 });
+});
+
+test("metadata key/value credential blocks in deny mode", () => {
+  const d = evaluateWritePolicy({ content: "Chose X over Y", type: "Decision", tags: ["decision"], importance: 0.9, metadata: { password: PW() } }, DENY);
+  assert.equal(d.action, "block");
+  assert.equal(evaluateEditPolicy({ memory_id: "m1", metadata: { password: PW() } }, DENY).action, "block");
+});
+
+test("edit policy redacts metadata key/value credentials", () => {
+  const d = evaluateEditPolicy({ memory_id: "m1", metadata: { db: { apiKey: "abcdEFGH" + "12345678" } } }, CONFIG);
+  assert.equal(d.action, "allow");
+  assert.deepEqual(d.input, { memory_id: "m1", metadata: { db: { apiKey: "[redacted:secret-assignment]" } } });
+  assert.equal(d.redactions.count, 1);
+});

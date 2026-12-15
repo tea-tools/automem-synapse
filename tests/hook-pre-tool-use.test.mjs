@@ -415,3 +415,42 @@ test("a secret-assignment value's tail past the scan charset is not stored", asy
   assert.equal(out.permissionDecision, "allow");
   assert.equal(out.updatedInput.content, "Chose X; [redacted:secret-assignment] done");
 });
+
+// ── credential stored as a metadata key/value pair ────────────────────────────
+const PW = "S3cr3tPass" + "2024";
+
+test("store metadata {password: ...} is redacted, key kept, announced", async () => {
+  const { env } = await cfgEnv();
+  const { stdout } = await run({ session_id: "s", tool_name: "mcp__automem__store_memory", tool_input: { content: "Chose X over Y", type: "Decision", tags: ["decision"], importance: 0.9, metadata: { password: PW, rows: [{ db: { apiKey: "abcdEFGH" + "12345678" } }] } } }, env);
+  assert.equal(stdout.includes(PW) || stdout.includes("abcdEFGH"), false, stdout);
+  const j = JSON.parse(stdout);
+  assert.equal(j.hookSpecificOutput.permissionDecision, "allow");
+  assert.equal(j.hookSpecificOutput.updatedInput.metadata.password, "[redacted:secret-assignment]");
+  assert.equal(j.hookSpecificOutput.updatedInput.metadata.rows[0].db.apiKey, "[redacted:secret-assignment]");
+  assert.equal(j.systemMessage, "automem-synapse redacted 2 secrets (secret-assignment) before storing");
+});
+
+test("store metadata {password: ...} denies under secretAction deny", async () => {
+  const { env } = await cfgEnv(denyCfg);
+  const { stdout } = await run({ session_id: "s", tool_name: "mcp__automem__store_memory", tool_input: { content: "Chose X over Y", type: "Decision", tags: ["decision"], importance: 0.9, metadata: { password: PW } } }, env);
+  assert.equal(JSON.parse(stdout).hookSpecificOutput.permissionDecision, "deny");
+  assert.equal(stdout.includes(PW), false);
+});
+
+test("update_memory metadata key/value credential is redacted", async () => {
+  const { env } = await cfgEnv();
+  const { stdout } = await run({ session_id: "s", tool_name: "mcp__automem__update_memory", tool_input: { memory_id: "m1", metadata: { db_password: PW } } }, env);
+  assert.equal(stdout.includes(PW), false, stdout);
+  const out = JSON.parse(stdout).hookSpecificOutput;
+  assert.equal(out.permissionDecision, "allow");
+  assert.deepEqual(out.updatedInput, { memory_id: "m1", metadata: { db_password: "[redacted:secret-assignment]" } });
+});
+
+test("final-payload scan catches a key/value credential in a passthrough object", async () => {
+  const { env } = await cfgEnv();
+  const { stdout } = await run({ session_id: "s", tool_name: "mcp__automem__store_memory", tool_input: { content: "Chose X over Y", type: "Decision", tags: ["decision"], importance: 0.9, t_valid: { password: PW } } }, env);
+  assert.equal(stdout.includes(PW), false, stdout);
+  const out = JSON.parse(stdout).hookSpecificOutput;
+  assert.equal(out.permissionDecision, "deny");
+  assert.match(out.permissionDecisionReason, /secret could not be safely redacted/);
+});
