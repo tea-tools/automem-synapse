@@ -197,8 +197,32 @@ test("isCredentialPair: credential word in the key, credential-shaped value", ()
 });
 
 test("scanPayload finds a key/value credential, nested and in arrays", () => {
-  assert.deepEqual(scanPayload({ password: PW() }).map((f) => f.kind), ["secret-assignment"]);
+  assert.deepEqual([...new Set(scanPayload({ password: PW() }).map((f) => f.kind))], ["secret-assignment"]); // pair + serialized form
   assert.ok(scanPayload({ db: { apiKey: "abcdEFGH" + "12345678" } }).length > 0);
   assert.ok(scanPayload({ list: [{ secret: PW() }] }).length > 0);
   assert.deepEqual(scanPayload({ password: "your-password", token_count: "12" }), []);
+});
+
+// ── review fix round 1 ────────────────────────────────────────────────────────
+test("JSON-style content: a quoted credential key is caught and its value redacted", () => {
+  const s = '{"api_key": "S3cr3tPass' + '2024", "note": "ok"}';
+  assert.ok(scanForSecrets(s).some((f) => f.kind === "secret-assignment"));
+  const r = redactSecrets(s);
+  assert.equal(r.text, '{"[redacted:secret-assignment]", "note": "ok"}');
+  assert.ok(scanForSecrets(JSON.stringify({ api_key: "S3cr3tPass" + "2024" })).length > 0, "serialized object key/value");
+});
+
+test("bearer-token redaction takes the whole token, tail included", () => {
+  const r = redactSecrets("Authorization: Bearer abcdef0123" + "456789#tailSECRET next");
+  assert.equal(r.text, "Authorization: [redacted:bearer-token] next");
+});
+
+test("encrypted and DSA private keys are detected and redacted", () => {
+  for (const t of ["ENCRYPTED", "DSA"]) {
+    const head = `-----BEGIN ${t} ` + "PRIVATE KEY-----";
+    assert.deepEqual(scanForSecrets(head).map((f) => f.kind), ["private-key"], t);
+    const r = redactSecrets(`${head}\nMIIFHDBOBgkqhkiG9w0BBQ0w\n-----END ${t} ` + "PRIVATE KEY-----");
+    assert.equal(r.text, "[redacted:private-key]", t);
+    assert.equal(redactSecrets(head + "\nMIIF").fatal, "private-key-unterminated", t);
+  }
 });

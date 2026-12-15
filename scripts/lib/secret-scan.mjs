@@ -3,7 +3,7 @@
 const CRED_WORD = String.raw`(?:api[_-]?key|token|secret|password|passwd|credential)s?`;
 const CRED_VALUE = String.raw`(?!<|your[-_]|example|placeholder|xxx|\.\.\.|\{\{|REDACTED)(?:(?=[A-Za-z0-9_\-\/+=.]*[0-9])[A-Za-z0-9_\-\/+=.]{10,}|[A-Za-z0-9_\-\/+=.]{16,})`;
 const SECRET_PATTERNS = [
-  { kind: "private-key", regex: /-----BEGIN\s+(?:RSA\s+|EC\s+|OPENSSH\s+)?PRIVATE\s+KEY-----/i },
+  { kind: "private-key", regex: /-----BEGIN\s+(?:(?:RSA|EC|DSA|OPENSSH|ENCRYPTED)\s+)?PRIVATE\s+KEY-----/i },
   { kind: "bearer-token", regex: /\bBearer\s+[A-Za-z0-9._~+\/-]+=*/i },
   { kind: "github-token", regex: /\bgh[pousr]_[A-Za-z0-9_]{20,}\b/ },
   { kind: "anthropic-key", regex: /\bsk-ant-[A-Za-z0-9_-]{20,}\b/ },
@@ -34,7 +34,7 @@ const SECRET_PATTERNS = [
   // Trade accepted: a short, all-lowercase, dictionary-word credential is no longer caught
   // HERE. The 11 shape-based rules above still catch every known token format regardless of
   // assignment syntax, and a test asserts that explicitly.
-  { kind: "secret-assignment", regex: new RegExp(`\\b${CRED_WORD}\\b\\s*[:=]\\s*['"]?${CRED_VALUE}`, "i") },
+  { kind: "secret-assignment", regex: new RegExp(`\\b${CRED_WORD}\\b['"]?\\s*[:=]\\s*['"]?${CRED_VALUE}`, "i") },
   { kind: "connection-string", regex: /\b(?:postgres|mysql|mongodb|redis):\/\/[^\s]+/i },
 ];
 
@@ -56,7 +56,7 @@ function redact(value) {
 // reuses its scan regex with the global flag. Order = label order inside a merged span.
 const PRIVATE_KEY_HEADER = SECRET_PATTERNS[0].regex;
 const REDACT_PATTERNS = [
-  { kind: "private-key", regex: /-----BEGIN\s+((?:RSA|EC|OPENSSH)\s+)?PRIVATE\s+KEY-----[\s\S]*?-----END\s+\1PRIVATE\s+KEY-----/gi },
+  { kind: "private-key", regex: /-----BEGIN\s+((?:RSA|EC|DSA|OPENSSH|ENCRYPTED)\s+)?PRIVATE\s+KEY-----[\s\S]*?-----END\s+\1PRIVATE\s+KEY-----/gi },
   ...SECRET_PATTERNS.slice(1).map((p) => ({ kind: p.kind, regex: new RegExp(p.regex.source, p.regex.flags + "g") })),
 ];
 const ORDER = new Map(REDACT_PATTERNS.map((p, i) => [p.kind, i]));
@@ -73,10 +73,11 @@ export function redactSecrets(input) {
       let end = m.index + m[0].length;
       // The detection regex stops at the first char outside its value charset; detection only
       // needs a prefix, redaction needs the whole value (e.g. "pw: abcd1234efgh#tail").
-      // Extend to the closing quote if one opened, else to the next whitespace.
-      if (p.kind === "secret-assignment") {
-        const q = /[:=]\s*(['"])/.exec(m[0]);
-        const tail = q ? new RegExp(`[^${q[1]}\\n]*`, "y") : /\S*/y;
+      // Extend to the closing quote if one opened, else to the next whitespace. A bearer
+      // token stops at whitespace or a quote (it usually sits inside a quoted header value).
+      if (p.kind === "secret-assignment" || p.kind === "bearer-token") {
+        const q = p.kind === "secret-assignment" && /[:=]\s*(['"])/.exec(m[0]);
+        const tail = q ? new RegExp(`[^${q[1]}\\n]*`, "y") : p.kind === "bearer-token" ? /[^\s'"]*/y : /\S*/y;
         tail.lastIndex = end;
         end += tail.exec(text)[0].length;
       }

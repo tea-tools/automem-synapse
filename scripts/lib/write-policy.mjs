@@ -31,7 +31,9 @@ function redactCandidate(input, wp) {
   if (wp.secretAction === "deny") return { input, redactions: { kinds: [], count: 0 }, fatal: null };
   const acc = { kinds: [], count: 0, fatal: null };
   const out = { ...input };
-  for (const k of ["content", "tags", "metadata"]) if (out[k] != null) out[k] = redactDeep(out[k], acc);
+  // Every field that can reach the forwarded payload, redacted BEFORE normalization lowercases
+  // category/tags (lowercasing hides AKIA…/AIza…/eyJ… from the final scan).
+  for (const k of ["content", "tags", "metadata", "category", "source"]) if (out[k] != null) out[k] = redactDeep(out[k], acc);
   return { input: out, redactions: { kinds: acc.kinds, count: acc.count }, fatal: acc.fatal };
 }
 // { "password": "S3cr3t..." }: the key is kept, the value goes.

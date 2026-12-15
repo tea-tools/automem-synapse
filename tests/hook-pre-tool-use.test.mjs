@@ -454,3 +454,22 @@ test("final-payload scan catches a key/value credential in a passthrough object"
   assert.equal(out.permissionDecision, "deny");
   assert.match(out.permissionDecisionReason, /secret could not be safely redacted/);
 });
+
+test("a key in category is redacted before lowercasing, never forwarded in any case", async () => {
+  const { env } = await cfgEnv();
+  const aws = "AKIA" + "1234567890ABCD12";
+  const { stdout } = await run({ session_id: "s", tool_name: "mcp__automem__store_memory", tool_input: { content: `a plain note ${ANT}`, type: "Context", tags: ["misc"], importance: 0.9, category: aws } }, env);
+  assert.equal(stdout.toLowerCase().includes(aws.toLowerCase()), false, stdout);
+  assert.equal(leaks(stdout), false, stdout);
+  const out = JSON.parse(stdout).hookSpecificOutput;
+  assert.ok(out.permissionDecision === "deny" || out.updatedInput.metadata.category === "[redacted:aws-access-key]", stdout);
+});
+
+test("JSON-style content in a store has its credential value redacted", async () => {
+  const { env } = await cfgEnv();
+  const { stdout } = await run({ session_id: "s", tool_name: "mcp__automem__store_memory", tool_input: { content: 'Chose X; config {"api_key": "S3cr3tPass' + '2024"}', type: "Decision", tags: ["decision"], importance: 0.9 } }, env);
+  assert.equal(stdout.includes("S3cr3tPass2024"), false, stdout);
+  const out = JSON.parse(stdout).hookSpecificOutput;
+  assert.equal(out.permissionDecision, "allow");
+  assert.match(out.updatedInput.content, /\[redacted:secret-assignment\]/);
+});
