@@ -4,7 +4,7 @@ import { scanPayload, containsToken } from "./lib/secret-scan.mjs";
 import { classifyError } from "./lib/error-class.mjs";
 import { parseSearchResults } from "./lib/recall.mjs";
 import { appendLog } from "./lib/log.mjs";
-import { matchWriteTool } from "./lib/write-tools.mjs";
+import { matchWriteTool, WRITE_SUFFIXES } from "./lib/write-tools.mjs";
 import { getClientFactory, readStdin } from "./lib/runtime.mjs";
 import { resolveToken, hookDeadline } from "./lib/token.mjs";
 
@@ -48,6 +48,15 @@ function pick(obj, keys) {
   try {
     const event = JSON.parse(await readStdin());
     config = loadConfig();
+    // An unreadable/invalid config can't name the aliases (a desktop `mcp__<uuid>__` would read
+    // as "not ours"), so any write-suffixed MCP tool fails closed. hooks.json's matcher has
+    // already narrowed the tool set; recall hooks stay best effort.
+    if (config.configInvalid && typeof event.tool_name === "string" && /^mcp__.+__/.test(event.tool_name) && WRITE_SUFFIXES.some((x) => event.tool_name.endsWith("__" + x))) {
+      const reason = "config unreadable or invalid JSON";
+      appendLog(config.observability.logFile, { hook: "PreToolUse", session: event.session_id, toolUseId: event.tool_use_id, decision: "deny", reasons: [reason] });
+      emit("deny", "Blocked by automem-synapse: " + reason);
+      return process.exit(0);
+    }
     const m = matchWriteTool(event.tool_name, config.mcpServerNames);
     if (!m) return process.exit(0); // not ours: allow
     suffix = m.suffix;

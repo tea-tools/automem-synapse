@@ -128,3 +128,20 @@ test("backoff defaults and the derived marker path", async () => {
   await writeFile(p, JSON.stringify({ observability: { logFile: "" } }));
   assert.equal(loadConfig(p).server.tokenBackoffFile, undefined);
 });
+
+// ---- final fix wave: I7 ----
+test("I7: unreadable or invalid JSON config is flagged with a fixed warning; missing is not", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "amsyn-cfgbad-"));
+  for (const [name, body] of [["bad.json", "{ not json"], ["null.json", "null"], ["arr.json", "[1]"], ["str.json", '"x"']]) {
+    await writeFile(join(dir, name), body);
+    const cfg = loadConfig(join(dir, name));
+    assert.equal(cfg.configInvalid, true, name);
+    assert.deepEqual(cfg.configWarnings, ["config: unreadable or invalid JSON"], name);
+    assert.equal(cfg.mcpServerNames[0], "automem");
+  }
+  const asDir = loadConfig(dir); // EISDIR: present but unreadable
+  assert.equal(asDir.configInvalid, true);
+  const missing = loadConfig(join(dir, "nope.json"));
+  assert.equal(missing.configInvalid, false);
+  assert.deepEqual(missing.configWarnings, []);
+});

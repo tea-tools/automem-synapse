@@ -586,3 +586,29 @@ test("I4: update_memory with a known token is redacted", async () => {
   assert.equal(stdout.includes(WTOK), false, stdout);
   assert.equal(out.updatedInput.content, "now [redacted:token]");
 });
+
+// I7: an invalid config can't establish the aliases, so any write-suffixed tool fails closed.
+async function badCfgEnv(body) {
+  const dir = await mkdtemp(join(tmpdir(), "amsyn-bad-"));
+  const cfgPath = join(dir, "automem-synapse.json");
+  if (body !== undefined) await writeFile(cfgPath, body);
+  return { ...base, AUTOMEM_CONFIG_PATH: cfgPath, HOME: dir }; // HOME: the default log lands in the temp dir
+}
+
+test("I7: invalid JSON config denies every write-suffixed tool, any server name", async () => {
+  const env = await badCfgEnv("{ oops");
+  for (const tool of ["mcp__8f3c2a10-uuid__store_memory", "mcp__automem__store_memory", "mcp__x__update_memory", "mcp__x__delete_memory", "mcp__x__associate_memories"]) {
+    const { stdout } = await run({ session_id: "s", tool_name: tool, tool_input: { content: "Chose X", type: "Decision", importance: 0.9 } }, env);
+    const out = JSON.parse(stdout).hookSpecificOutput;
+    assert.equal(out.permissionDecision, "deny", tool);
+    assert.equal(out.permissionDecisionReason, "Blocked by automem-synapse: config unreadable or invalid JSON");
+  }
+  const other = await run({ session_id: "s", tool_name: "mcp__x__recall_memory", tool_input: {} }, env);
+  assert.equal(other.stdout.trim(), "");
+});
+
+test("I7: a missing config keeps today's behaviour (unconfigured alias is not ours)", async () => {
+  const env = await badCfgEnv(undefined);
+  const { stdout } = await run({ session_id: "s", tool_name: "mcp__8f3c2a10-uuid__store_memory", tool_input: { content: "Chose X" } }, env);
+  assert.equal(stdout.trim(), "");
+});

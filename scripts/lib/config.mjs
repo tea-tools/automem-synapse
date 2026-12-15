@@ -46,8 +46,13 @@ function mergeSection(def, user) {
 }
 
 export function loadConfig(path = defaultConfigPath()) {
-  let user = {};
-  try { user = JSON.parse(readFileSync(path, "utf8")); } catch { user = {}; }
+  // A MISSING file means defaults. A present file that can't be read or isn't a JSON object
+  // is flagged instead: the gate can't trust the server aliases it would have named.
+  let user = {}, configInvalid = false;
+  try {
+    const v = JSON.parse(readFileSync(path, "utf8"));
+    if (v && typeof v === "object" && !Array.isArray(v)) user = v; else configInvalid = true;
+  } catch (e) { configInvalid = e?.code !== "ENOENT"; }
   // Missing key is not a problem; present-but-bad entries are counted.
   const { names, dropped } = normalizeServerNames(user.mcpServerName);
   const cfg = {
@@ -71,7 +76,7 @@ export function loadConfig(path = defaultConfigPath()) {
   const logFile = cfg.observability.logFile;
   cfg.server.tokenBackoffFile = typeof logFile === "string" && logFile ? logFile + ".token-backoff.json" : undefined;
   // Field names only, never values: they may be secrets or paths.
-  const w = [];
+  const w = configInvalid ? ["config: unreadable or invalid JSON"] : []; // fixed text: no path, no content
   if (user.mcpServerName !== undefined && dropped) w.push(`mcpServerName: ignored ${dropped} invalid ${dropped === 1 ? "entry" : "entries"}`);
   if (Object.hasOwn(cfg.server, "tokenCommand")) {
     if (!validCommand(cfg.server.tokenCommand)) w.push("server.tokenCommand: must be a non-empty array of non-empty strings; token command will not run");
@@ -80,5 +85,6 @@ export function loadConfig(path = defaultConfigPath()) {
   }
   if (!["redact", "deny"].includes(cfg.writePolicy.secretAction)) w.push('writePolicy.secretAction: unknown value; using "redact"');
   cfg.configWarnings = w;
+  cfg.configInvalid = configInvalid;
   return cfg;
 }
