@@ -120,10 +120,13 @@ The macOS Keychain works the same way: `["/usr/bin/security", "find-generic-pass
 - **Trust boundary:** the config file, and any file `AUTOMEM_CONFIG_PATH` points to, is now executable configuration. Anyone who can write it can run a program as you.
 - `tests/smoke/live-recall` stays env-only. It is skipped unless `AUTOMEM_API_KEY` is set, and it never runs `tokenCommand`.
 
-Any key you omit falls back to its default. Two ready-to-edit starting points are in `examples/`:
+Any key you omit falls back to its default. Three ready-to-edit starting points are in `examples/`:
 
 - **`config.minimal.json`** — the smallest useful config.
 - **`config.advanced.json`** — every option, filled in with sensible defaults. Copy it, trim what you don't need.
+- **`config.desktop-app.json`** — the Claude desktop app settings only (`mcpServerName` with your connector ID, and `server.tokenCommand`). It contains `<...>` placeholders and **must be edited before use**: replace `<desktop-connector-id>` and the `op://<vault>/<item>/credential` reference. Unedited, it will not work.
+
+Config problems never stop a hook. `/automem-status` lists them under `configWarnings` (default `[]`), naming the field but never its value: dropped `mcpServerName` entries (names are also trimmed), an invalid `server.tokenCommand` or `tokenCommandTimeoutMs`, and an unknown `writePolicy.secretAction`.
 
 ### Config reference
 

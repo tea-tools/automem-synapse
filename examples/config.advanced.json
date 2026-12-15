@@ -1,6 +1,6 @@
 {
-  "mcpServerName": ["automem", "<desktop-connector-id>"],
-  "server": { "url": "https://your-mcp-automem-host/mcp", "tokenEnv": "AUTOMEM_API_KEY", "tokenCommand": ["/opt/homebrew/bin/op", "read", "op://<vault>/<item>/credential"], "tokenCommandTimeoutMs": 2000 },
+  "mcpServerName": "automem",
+  "server": { "url": "https://your-mcp-automem-host/mcp", "tokenEnv": "AUTOMEM_API_KEY" },
   "startupRecall": { "enabled": true, "queries": ["user preferences working style", "current environment", "active projects and recent decisions"], "tags": [], "limit": 5, "maxBytes": 4000, "timeoutMs": 12000 },
   "subagentRecall": { "enabled": true, "queries": ["user preferences working style", "current environment", "active projects and recent decisions"], "tags": [], "tagMode": "any", "limit": 3, "maxBytes": 2000, "timeoutMs": 7000 },
   "turnRecall": { "enabled": true, "limit": 5, "maxBytes": 3000, "timeoutMs": 7000, "contextTypes": [], "expandRelations": false, "expandEntities": false },

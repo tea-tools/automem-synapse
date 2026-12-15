@@ -1,11 +1,13 @@
 ---
 description: Show automem-synapse health, AutoMem connectivity, active config, and whether recent memory writes actually landed.
 ---
-Run the status reporter and summarize the result for the user (health, server URL, token presence and source, write-policy mode, recall toggles (`startupRecall`, `turnRecall`, `subagentRecall`), last hook result/failure, and any matcher mismatch warning):
+Run the status reporter and summarize the result for the user (health, server URL, token presence and source, write-policy mode, recall toggles (`startupRecall`, `turnRecall`, `subagentRecall`), last hook result/failure, any matcher mismatch warning, and `configWarnings`):
 
 !`node "${CLAUDE_PLUGIN_ROOT}/scripts/status.mjs"`
 
 Token fields: `tokenPresent` says whether a token was resolved. `tokenSource` is `env-or-config` (env var or config), `command` (`server.tokenCommand`), or `none` (no token configured; anonymous). `tokenError` is null on success, or a reason code when the token command failed: `timeout`, `exit` (non-zero exit, or more than 8 KB of output), `empty`, `malformed` (not a single-line token), `invalid` (bad `tokenCommand` or `tokenCommandTimeoutMs` value), or `not-found` (the program path doesn't exist). On a failure, tell the user recall is off and dedupe is degraded until it's fixed. A `token: "command-failed"` entry in `lastFailure` is the same failure as seen by a hook.
+
+`configWarnings` is an array (empty when the config is fine) of messages naming a config field that was ignored or invalid (dropped `mcpServerName` entries, bad `server.tokenCommand` or `tokenCommandTimeoutMs`, unknown `writePolicy.secretAction`). Values are never included. List each one and tell the user which field to fix. `memoryCount` is a number, or null when the server did not report one.
 
 Then report the `writeOutcomes` block in plain language. It correlates gate decisions against what each write actually did, over the last `window` log lines. The gate's `allow` is logged before the write runs, so `allowed` alone never means a memory was saved — say what happened to those writes:
 

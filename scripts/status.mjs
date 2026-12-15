@@ -108,7 +108,8 @@ function tailLog(file) {
 }
 async function preToolUseMatcher() {
   try {
-    const h = JSON.parse(await readFile(new URL("../hooks/hooks.json", import.meta.url), "utf8"));
+    // AUTOMEM_SYNAPSE_HOOKS_PATH is for tests only: it points status at a temp hooks.json.
+    const h = JSON.parse(await readFile(process.env.AUTOMEM_SYNAPSE_HOOKS_PATH || new URL("../hooks/hooks.json", import.meta.url), "utf8"));
     return h.hooks?.PreToolUse?.[0]?.matcher || "";
   } catch { return ""; }
 }
@@ -121,7 +122,8 @@ async function preToolUseMatcher() {
     const client = createClient({ url: config.server.url, token: tok.token, timeoutMs: 8000 });
     const h = await client.health();
     healthy = h.ok; status = h.status;
-    memoryCount = h.body?.memory_count ?? h.body?.count ?? h.body?.memories ?? null;
+    const raw = h.body?.memory_count ?? h.body?.count ?? h.body?.memories;
+    memoryCount = Number.isFinite(raw) ? raw : null; // numeric only: health body is server-controlled
   } catch { /* report unhealthy */ }
   const { last, lastFailure, writeOutcomes } = tailLog(config.observability.logFile);
   const matcher = await preToolUseMatcher();
@@ -132,6 +134,7 @@ async function preToolUseMatcher() {
     tokenSource: tok.source,
     tokenError: tok.error ?? null,
     mcpServerNames: config.mcpServerNames,
+    configWarnings: config.configWarnings,
     matcherMismatch: matcherMismatch(matcher, config.mcpServerNames),
     writePolicyMode: config.writePolicy.mode,
     startupRecall: config.startupRecall.enabled,

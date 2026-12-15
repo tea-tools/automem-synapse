@@ -80,3 +80,36 @@ test("plaintext token ignored whenever tokenCommand key present", async () => {
     if (saved === undefined) delete process.env.AUTOMEM_API_KEY; else process.env.AUTOMEM_API_KEY = saved;
   }
 });
+
+test("server names are trimmed", async () => {
+  assert.deepEqual(await namesFor({ mcpServerName: [" mem "] }), ["mem"]);
+});
+
+async function warningsFor(obj) {
+  const dir = await mkdtemp(join(tmpdir(), "amsyn-"));
+  const p = join(dir, "automem-synapse.json");
+  await writeFile(p, JSON.stringify(obj));
+  return loadConfig(p).configWarnings;
+}
+test("dropped server names produce a warning", async () => {
+  assert.ok((await warningsFor({ mcpServerName: ["ok", 42, ""] })).includes("mcpServerName: ignored 2 invalid entries"));
+});
+test("invalid tokenCommand produces a warning without echoing it", async () => {
+  const w = await warningsFor({ server: { tokenCommand: "op read secret-ref" } });
+  assert.ok(w.some((m) => m.includes("server.tokenCommand")));
+  assert.ok(!JSON.stringify(w).includes("secret-ref"));
+});
+test("invalid tokenCommandTimeoutMs warns", async () => {
+  const w = await warningsFor({ server: { tokenCommand: ["x"], tokenCommandTimeoutMs: "soon" } });
+  assert.ok(w.some((m) => m.includes("server.tokenCommandTimeoutMs")));
+  assert.ok(!JSON.stringify(w).includes("soon"));
+});
+test("unknown secretAction warns", async () => {
+  const w = await warningsFor({ writePolicy: { secretAction: "dney" } });
+  assert.ok(w.some((m) => m.includes("writePolicy.secretAction")));
+  assert.ok(!JSON.stringify(w).includes("dney"));
+});
+test("valid config has no warnings", async () => {
+  assert.deepEqual(await warningsFor({ mcpServerName: ["a"], server: { tokenCommand: ["x"], tokenCommandTimeoutMs: 2000 }, writePolicy: { secretAction: "deny" } }), []);
+  assert.deepEqual(await warningsFor({}), []);
+});

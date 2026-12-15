@@ -1,0 +1,4 @@
+{
+  "mcpServerName": ["automem", "<desktop-connector-id>"],
+  "server": { "tokenCommand": ["/opt/homebrew/bin/op", "read", "op://<vault>/<item>/credential"], "tokenCommandTimeoutMs": 5000 }
+}

@@ -20,7 +20,7 @@ export function redact(text, token) {
 
 const fail = (error) => ({ token: "", source: "command", error });
 
-function validCommand(cmd) {
+export function validCommand(cmd) {
   return Array.isArray(cmd) && cmd.length > 0
     && cmd.every((a) => typeof a === "string" && a.length > 0 && !a.includes("\u0000"));
 }

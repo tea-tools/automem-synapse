@@ -218,3 +218,27 @@ test("credential failure surfaces in lastFailure after a later success", async (
   assert.equal(j.lastFailure.token, "command-failed");
   assert.equal(j.lastHookResult.count, 1);
 });
+
+test("memoryCount is null when the health field is not a number", async () => {
+  const j = await statusExact({ ...envNoConfig(), AUTOMEM_SYNAPSE_TEST_CLIENT: mockClient, AUTOMEM_API_KEY: "tok", MOCK_HEALTH_BODY: JSON.stringify({ memory_count: { evil: "x" } }) });
+  assert.equal(j.memoryCount, null);
+  const k = await statusExact({ ...envNoConfig(), AUTOMEM_SYNAPSE_TEST_CLIENT: mockClient, AUTOMEM_API_KEY: "tok", MOCK_HEALTH_BODY: JSON.stringify({ memory_count: 7 }) });
+  assert.equal(k.memoryCount, 7);
+});
+
+test("status shows configWarnings", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "amsyn-status-"));
+  const p = join(dir, "automem-synapse.json");
+  await writeFile(p, JSON.stringify({ mcpServerName: ["ok", ""], observability: { logFile: join(dir, "l.log") } }));
+  const j = await runStatus(p);
+  assert.deepEqual(j.configWarnings, ["mcpServerName: ignored 1 invalid entry"]);
+  assert.deepEqual((await statusExact({ ...envNoConfig(), AUTOMEM_SYNAPSE_TEST_CLIENT: mockClient, AUTOMEM_API_KEY: "tok" })).configWarnings, []);
+});
+
+test("mismatch path end to end", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "amsyn-status-"));
+  const hooksPath = join(dir, "hooks.json");
+  await writeFile(hooksPath, JSON.stringify({ hooks: { PreToolUse: [{ matcher: "mcp__other__store_memory" }] } }));
+  const j = await statusExact({ ...envNoConfig(), AUTOMEM_SYNAPSE_TEST_CLIENT: mockClient, AUTOMEM_API_KEY: "tok", AUTOMEM_SYNAPSE_HOOKS_PATH: hooksPath });
+  assert.match(j.matcherMismatch, /does not fire/);
+});

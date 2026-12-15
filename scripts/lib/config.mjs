@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { validCommand } from "./token.mjs";
 
 export const DEFAULTS = {
   mcpServerName: "automem",
@@ -26,10 +27,11 @@ export const DEFAULTS = {
   observability: { logFile: join(homedir(), ".claude", "automem-synapse.log") },
 };
 
-// A string or an array of strings; blank/non-string entries dropped; never empty.
+// A string or an array of strings; blank/non-string entries dropped (and counted); trimmed; never empty.
 function normalizeServerNames(v) {
-  const names = (Array.isArray(v) ? v : [v]).filter((n) => typeof n === "string" && n.trim());
-  return names.length ? names : [DEFAULTS.mcpServerName];
+  const all = Array.isArray(v) ? v : [v];
+  const names = all.filter((n) => typeof n === "string" && n.trim()).map((n) => n.trim());
+  return { names: names.length ? names : [DEFAULTS.mcpServerName], dropped: all.length - names.length };
 }
 
 export function defaultConfigPath() {
@@ -45,8 +47,10 @@ function mergeSection(def, user) {
 export function loadConfig(path = defaultConfigPath()) {
   let user = {};
   try { user = JSON.parse(readFileSync(path, "utf8")); } catch { user = {}; }
+  // Missing key is not a problem; present-but-bad entries are counted.
+  const { names, dropped } = normalizeServerNames(user.mcpServerName);
   const cfg = {
-    mcpServerNames: normalizeServerNames(user.mcpServerName),
+    mcpServerNames: names,
     server: mergeSection(DEFAULTS.server, user.server),
     startupRecall: mergeSection(DEFAULTS.startupRecall, user.startupRecall),
     subagentRecall: mergeSection(DEFAULTS.subagentRecall, user.subagentRecall),
@@ -62,5 +66,15 @@ export function loadConfig(path = defaultConfigPath()) {
   cfg.server.token = Object.hasOwn(cfg.server, "tokenCommand")
     ? process.env[tokenEnv] || ""
     : process.env[tokenEnv] || cfg.server.token || "";
+  // Field names only, never values: they may be secrets or paths.
+  const w = [];
+  if (user.mcpServerName !== undefined && dropped) w.push(`mcpServerName: ignored ${dropped} invalid ${dropped === 1 ? "entry" : "entries"}`);
+  if (Object.hasOwn(cfg.server, "tokenCommand")) {
+    if (!validCommand(cfg.server.tokenCommand)) w.push("server.tokenCommand: must be a non-empty array of non-empty strings; token command will not run");
+    const t = cfg.server.tokenCommandTimeoutMs;
+    if (t !== undefined && !(typeof t === "number" && Number.isFinite(t) && t > 0)) w.push("server.tokenCommandTimeoutMs: must be a positive number");
+  }
+  if (!["redact", "deny"].includes(cfg.writePolicy.secretAction)) w.push('writePolicy.secretAction: unknown value; using "redact"');
+  cfg.configWarnings = w;
   return cfg;
 }
