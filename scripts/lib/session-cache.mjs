@@ -1,5 +1,6 @@
 import { readFileSync, appendFileSync, mkdirSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { isSafeId } from "./secret-scan.mjs";
 import { join } from "node:path";
 
 function dir(base) {
@@ -18,7 +19,7 @@ export function getInjectedIds(sessionId, base) {
     const set = new Set();
     for (const line of readFileSync(fileFor(sessionId, base), "utf8").split("\n")) {
       const id = line.trim();
-      if (id) set.add(id);
+      if (isSafeId(id)) set.add(id); // files written before ID validation may hold unsafe lines
     }
     return [...set];
   } catch { return []; }
@@ -54,7 +55,7 @@ export function addInjectedIds(sessionId, ids, base) {
   // Append-only: each call only appends, never read-modify-writes, so concurrent hook
   // processes for the same session can't lose each other's ids (no lockfile needed).
   // Small O_APPEND writes don't interleave mid-line; getInjectedIds dedups on read.
-  const fresh = (ids || []).filter(Boolean);
+  const fresh = (ids || []).filter((id) => isSafeId(id));
   if (!fresh.length) return;
   try { appendFileSync(fileFor(sessionId, base), fresh.map((id) => id + "\n").join("")); }
   catch { /* best-effort */ }

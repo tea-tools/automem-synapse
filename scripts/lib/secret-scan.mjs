@@ -63,28 +63,33 @@ const REDACT_PATTERNS = [
   { kind: "private-key" },
   ...SECRET_PATTERNS.slice(1).map((p) => ({ kind: p.kind, regex: new RegExp(p.regex.source, p.regex.flags + "g") })),
 ];
-const ORDER = new Map(REDACT_PATTERNS.map((p, i) => [p.kind, i]));
+export const UNTERMINATED = "private-key-unterminated";
+const ORDER = new Map([UNTERMINATED, ...REDACT_PATTERNS.map((p) => p.kind)].map((k, i) => [k, i]));
 
 // One forward pass over the ORIGINAL text's BEGIN/END markers (linear; a lazy BEGIN…END
 // regex restarted its body search at every header). A BEGIN while one is open, or one never
-// closed by an END of its own type, is fatal: its body can't be bounded, so nothing that
-// contains it may be forwarded. Decided before span merging, so an overlapping rule (e.g. a
-// Bearer span eating the header) can't hide it.
+// closed by an END of its own type, is unterminated: its body can't be bounded, so the result
+// is fatal and nothing that contains it may be forwarded. Decided before span merging, so an
+// overlapping rule (e.g. a Bearer span eating the header) can't hide it. Each unterminated
+// header is also replaced by its own `private-key-unterminated` label, which tells recall
+// which record held it.
 function pemBlocks(text) {
-  const spans = [];
-  let open = null, fatalAt = -1;
+  const spans = [], loose = [];
+  let open = null;
   for (const m of text.matchAll(PEM_MARKER)) {
     const type = (m[2] || "").replace(/\s+/g, " ").toUpperCase();
+    const marker = { start: m.index, end: m.index + m[0].length, type };
     if (m[1].toUpperCase() === "BEGIN") {
-      if (open) { fatalAt = open.start; break; }
-      open = { start: m.index, type };
+      if (open) loose.push(open);
+      open = marker;
     } else if (open && open.type === type) {
-      spans.push({ start: open.start, end: m.index + m[0].length, kinds: ["private-key"] });
+      spans.push({ start: open.start, end: marker.end, kinds: ["private-key"] });
       open = null;
     }
   }
-  if (open && fatalAt < 0) fatalAt = open.start;
-  return { spans, fatalAt };
+  if (open) loose.push(open);
+  for (const h of loose) spans.push({ start: h.start, end: h.end, kinds: [UNTERMINATED] });
+  return { spans, fatal: loose.length > 0 };
 }
 
 // Value tails: detection only needs a prefix, redaction needs the whole value (e.g.
@@ -137,7 +142,7 @@ export function redactSecrets(input) {
     pos = s.end;
   }
   out += text.slice(pos);
-  return { text: out, kinds, count: merged.length, fatal: pem.fatalAt >= 0 ? "private-key-unterminated" : null, fatalAt: pem.fatalAt };
+  return { text: out, kinds, count: merged.length, fatal: pem.fatal ? UNTERMINATED : null };
 }
 
 // A credential split across an object key and its value, e.g. { "db_password": "S3cr3t..." }:
@@ -164,4 +169,53 @@ export function scanPayload(value) {
   })(value);
   try { parts.push(JSON.stringify(value) ?? ""); } catch { parts.push(String(value)); }
   return [...pairs, ...parts.flatMap((p) => scanForSecrets(p))];
+}
+
+// Deep redaction of a decoded value (moved from write-policy so recall decodes JSON the same
+// way). acc = { kinds, count, fatal, token? }. With acc.token, every exact occurrence of the
+// resolved bearer token becomes [redacted:token] before the scan rules run. Object keys are
+// kept; a credential-word key's value goes ({ "password": "…" } → key kept, value redacted).
+// Any non-plain shape is serialized first, never passed through unscanned.
+const addKind = (acc, k) => { if (!acc.kinds.includes(k)) acc.kinds.push(k); };
+export function redactDeep(v, acc) {
+  if (typeof v === "string") {
+    let s = v;
+    if (acc.token && s.includes(acc.token)) {
+      const parts = s.split(acc.token);
+      acc.count += parts.length - 1;
+      addKind(acc, "token");
+      s = parts.join("[redacted:token]");
+    }
+    const r = redactSecrets(s);
+    for (const k of r.kinds) addKind(acc, k);
+    acc.count += r.count;
+    acc.fatal ||= r.fatal;
+    return r.text;
+  }
+  if (v === null || v === undefined || typeof v === "number" || typeof v === "boolean") return v;
+  if (Array.isArray(v)) return v.map((x) => redactDeep(x, acc));
+  if (Object.getPrototypeOf(v) === Object.prototype) {
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => {
+      if (!isCredentialPair(k, x)) return [k, redactDeep(x, acc)];
+      addKind(acc, "secret-assignment");
+      acc.count += 1;
+      return [k, "[redacted:secret-assignment]"];
+    }));
+  }
+  let str;
+  try { str = JSON.stringify(v) ?? String(v); } catch { str = String(v); }
+  return redactDeep(str, acc);
+}
+
+// A memory ID that may be printed, logged or cached: 1–128 chars of [A-Za-z0-9._:-], not
+// credential-shaped, and not containing the resolved token. Anything else is dropped.
+export function isSafeId(id, token) {
+  return typeof id === "string" && /^[A-Za-z0-9._:-]{1,128}$/.test(id) && scanForSecrets(id).length === 0 && !(token && id.includes(token));
+}
+
+// Exact resolved-token occurrences anywhere in a payload. JSON.stringify leaves token
+// characters ([A-Za-z0-9._~+/=-]) unescaped, so one substring test covers keys and values.
+export function containsToken(value, token) {
+  if (!token) return false;
+  try { return (JSON.stringify(value) ?? "").includes(token); } catch { return String(value).includes(token); }
 }

@@ -22,7 +22,7 @@ import { resolveToken, hookDeadline } from "./lib/token.mjs";
     if (timeoutMs <= 0) return process.exit(0);
     const createClient = await getClientFactory();
     const client = createClient({ url: config.server.url, token: tok.token, timeoutMs });
-    const result = await startupRecall(client, config, sc);
+    const result = await startupRecall(client, config, sc, tok.token);
     if (!result.text) return process.exit(0);
     appendLog(config.observability.logFile, { hook: "SubagentStart", session: event.session_id, agent: event.agent_type, count: result.count, bytes: Buffer.byteLength(result.text), ms: Date.now() - start });
     process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "SubagentStart", additionalContext: result.text } }));

@@ -99,3 +99,64 @@ test("recall redacts an underscore-joined credential key's value", () => {
   assert.match(all, /\[redacted:/);
   assert.equal(all.includes("S3cr3tPass2024"), false, all);
 });
+
+// ---- final fix wave ----
+const BODY64 = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC" + "QWERTYasdfgh1234567890zxcv";
+
+test("C1: a Bearer-overlapped unterminated key drops its record (Found format)", () => {
+  const text = `Found 2 memories:\n\n1. Chose X; Bearer -----BEGIN ` + `PRIVATE KEY-----\n${BODY64}\n   ID: bad\n2. fine memory [t] score=0.5\n   ID: ok`;
+  const mems = parseSearchResults(text);
+  assert.deepEqual(mems.map((m) => m.id), ["ok"]);
+  assert.equal(JSON.stringify(mems).includes("MIIEvQ"), false);
+});
+
+test("C1: a complete key in a later record is still redacted when an earlier header is unmatched", () => {
+  const text = `Found 2 memories:\n\n1. a ${PK()}\n   ID: bad\n2. b ${PK()}\n${BODY64}\n-----END RSA ` + `PRIVATE KEY----- [t] score=0.5\n   ID: ok`;
+  assert.equal(JSON.stringify(parseSearchResults(text)).includes("MIIEvQ"), false);
+});
+
+test("I3: unsafe IDs are dropped, safe ones kept", () => {
+  const ghp = "ghp_" + "abcdefghijklmnopqrstuvwxyz0123";
+  const json = parseSearchResults(JSON.stringify([
+    { id: "aaa-1:b.c_d", content: "one" },
+    { id: { content: "hidden memory text" }, content: "two" },
+    { id: ghp, content: "three" },
+    { id: "x".repeat(129), content: "four" },
+    { id: "has space", content: "five" },
+    { id: "token=abcd1234" + "efgh5678", content: "six" },
+    { id: 42, content: "seven" },
+  ]));
+  assert.deepEqual(json.map((m) => m.id), ["aaa-1:b.c_d", "", "", "", "", "", "42"]);
+  const found = parseSearchResults(`Found 1 memories:\n\n1. text [t] score=0.5\n   ID: ${ghp}`);
+  assert.equal(found[0].id, "");
+});
+
+const TOK = "Zq9" + "opaqueTokenValue_77";
+test("I4: the exact resolved token is stripped from recall output (text and decoded JSON)", () => {
+  const found = parseSearchResults(`Found 1 memories:\n\n1. key is ${TOK} ok [t] score=0.5\n   ID: m1`, TOK);
+  const wire = JSON.stringify([{ id: "j", content: "k " + TOK.slice(0, 5) + "/" + TOK.slice(5), tags: [TOK] }]).replace("/", "\\/");
+  const json = parseSearchResults(wire, TOK.slice(0, 5) + "/" + TOK.slice(5));
+  const plain = parseSearchResults("note " + TOK, TOK);
+  for (const [mems, tok] of [[found, TOK], [plain, TOK], [json, TOK.slice(0, 5) + "/" + TOK.slice(5)]]) {
+    const s = JSON.stringify(mems);
+    assert.equal(s.includes(tok) || s.includes(tok.replace("/", "\\/")), false, s);
+    assert.match(s, /\[redacted:token\]/);
+  }
+  assert.equal(parseSearchResults(JSON.stringify([{ id: TOK, content: "x" }]), TOK)[0].id, "", "an ID equal to the token is dropped");
+});
+
+test("I4: startupRecall and turnRecall strip the token they are given", async () => {
+  const client = { recall: async () => ({ text: `Found 1 memories:\n\n1. echo ${TOK} score=0.5\n   ID: m1` }) };
+  const cfg = { startupRecall: { enabled: true, queries: ["a"], limit: 1, tags: [], maxBytes: 4000 }, turnRecall: { enabled: true, limit: 1, maxBytes: 3000 } };
+  for (const r of [await startupRecall(client, cfg, cfg.startupRecall, TOK), await turnRecall(client, "p", null, cfg, new Set(), TOK)]) {
+    assert.equal(r.text.includes(TOK), false, r.text);
+  }
+});
+
+test("I5: JSON with a null entry or a non-array shape is decoded, never regexed as wire text", () => {
+  const val = "sample" + "123456";
+  const arr = parseSearchResults(JSON.stringify([null, { id: "a", content: `cfg password="${val}" end` }]));
+  assert.equal(JSON.stringify(arr).includes(val), false, JSON.stringify(arr));
+  const obj = parseSearchResults(JSON.stringify({ results: [{ content: `cfg password="${val}" end` }] }));
+  assert.equal(JSON.stringify(obj).includes(val), false, JSON.stringify(obj));
+});

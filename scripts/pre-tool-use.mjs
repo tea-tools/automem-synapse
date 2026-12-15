@@ -173,8 +173,9 @@ function pick(obj, keys) {
         const createClient = await getClientFactory();
         const client = createClient({ url: config.server.url, token: tok.token, timeoutMs });
         const { text } = await client.recall(decision.normalized.content, { limit: 1 });
-        const hit = parseSearchResults(text).find((r) => (r.score ?? 0) >= (config.writePolicy.dedupeMinScore ?? 0.85));
-        if (hit) return finish("ask", `Possible duplicate of memory ${hit.id}. Update it (mcp__${m.server}__update_memory) instead, or confirm a new store.`, updated, red, { dup: hit.id });
+        const hit = parseSearchResults(text, tok.token).find((r) => (r.score ?? 0) >= (config.writePolicy.dedupeMinScore ?? 0.85));
+        // hit.id is "" unless it passed isSafeId: then the prompt stays generic and no dup is logged.
+        if (hit) return finish("ask", `Possible duplicate of ${hit.id ? `memory ${hit.id}` : "an existing memory"}. Update it (mcp__${m.server}__update_memory) instead, or confirm a new store.`, updated, red, hit.id ? { dup: hit.id } : {});
       } catch (e) {
         // dedupe degrades open (local policy already passed) but the degrade is recorded, not silent.
         appendLog(config.observability.logFile, { hook: "PreToolUse", tool: suffix, ...corr, dedupe: "degraded", error: classifyError(e) });

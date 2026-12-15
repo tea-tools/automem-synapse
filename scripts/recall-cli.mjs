@@ -1,6 +1,7 @@
 import { loadConfig } from "./lib/config.mjs";
 import { getClientFactory } from "./lib/runtime.mjs";
 import { redactSecrets } from "./lib/secret-scan.mjs";
+import { parseRecall } from "./lib/recall.mjs";
 import { resolveToken, hookDeadline } from "./lib/token.mjs";
 import { classifyError } from "./lib/error-class.mjs";
 
@@ -15,8 +16,17 @@ import { classifyError } from "./lib/error-class.mjs";
     const createClient = await getClientFactory();
     const client = createClient({ url: config.server.url, token: tok.token, timeoutMs: config.startupRecall.timeoutMs });
     const { text } = await client.recall(query, { limit: config.turnRecall.limit });
-    // Raw recall text goes to the model's context via the slash command: redact it first.
-    const r = redactSecrets(text || "");
+    // Recall output goes to the model's context via the slash command. JSON is decoded and
+    // sanitized per record by the hooks' own path; plain text keeps its layout (IDs, scores),
+    // with the exact token stripped and secrets redacted.
+    const p = parseRecall(text || "", tok.token);
+    if (p.structured) {
+      const lines = p.memories.map((m, i) => `${i + 1}. [${m.type}] ${m.content}${m.tags.length ? " [" + m.tags.join(", ") + "]" : ""}${m.id ? "\n   ID: " + m.id : ""}`);
+      if (p.withheld) lines.push(`(${p.withheld} record${p.withheld === 1 ? "" : "s"} withheld: unsafe to print)`);
+      process.stdout.write(lines.length ? lines.join("\n") + "\n" : "No memories found.\n");
+      return;
+    }
+    const r = redactSecrets(tok.token ? (text || "").split(tok.token).join("[redacted:token]") : text || "");
     process.stdout.write(r.fatal ? "Recall output withheld: it contained an unterminated private key.\n" : r.text || "No memories found.\n");
   } catch (e) {
     // Error text can carry URL userinfo, a token or echoed content: print only its class.

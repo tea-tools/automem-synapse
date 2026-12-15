@@ -34,7 +34,7 @@ import { resolveToken, hookDeadline } from "./lib/token.mjs";
     if (timeoutMs <= 0) return process.exit(0);
     const createClient = await getClientFactory();
     const client = createClient({ url: config.server.url, token: tok.token, timeoutMs });
-    const result = await startupRecall(client, config);
+    const result = await startupRecall(client, config, config.startupRecall, tok.token);
     if (!result.text) return process.exit(0);
     addInjectedIds(event.session_id, result.ids);
     appendLog(config.observability.logFile, { hook: "SessionStart", session: event.session_id, count: result.count, bytes: Buffer.byteLength(result.text), ms: Date.now() - start });

@@ -24,7 +24,7 @@ import { resolveToken, hookDeadline } from "./lib/token.mjs";
     const createClient = await getClientFactory();
     const client = createClient({ url: config.server.url, token: tok.token, timeoutMs });
     const exclude = new Set(getInjectedIds(event.session_id));
-    const result = await turnRecall(client, prompt, project, config, exclude);
+    const result = await turnRecall(client, prompt, project, config, exclude, tok.token);
     if (!result.text) return process.exit(0);
     addInjectedIds(event.session_id, result.ids);
     appendLog(config.observability.logFile, { hook: "UserPromptSubmit", session: event.session_id, project: project.projectTag, count: result.count, bytes: Buffer.byteLength(result.text), ms: Date.now() - start });

@@ -1,50 +1,77 @@
-import { redactSecrets } from "./secret-scan.mjs";
+import { redactSecrets, redactDeep, isSafeId, UNTERMINATED } from "./secret-scan.mjs";
 // parseSearchResults ported from pi-automem-bridge/src/recall.ts
 const KNOWN_TYPES = new Set(["Decision", "Pattern", "Preference", "Style", "Habit", "Insight", "Context"]);
 
 // Recall text is injected into the model's context, so secrets that reached the store by
-// another route are redacted on the way out. A memory with an unterminated private key
-// (`fatal`) cannot be cleaned reliably, so it is dropped whole.
-function sanitizeMemory(mem) {
-  let fatal = false;
-  const clean = (v) => { const r = redactSecrets(v); if (r.fatal) fatal = true; return r.text; };
-  const out = { ...mem, type: clean(mem.type), content: clean(mem.content), tags: mem.tags.map(clean) };
-  return fatal ? null : out;
+// another route are redacted on the way out, and every exact occurrence of the resolved
+// token (`token`, when known) becomes [redacted:token]. A memory with an unterminated private
+// key (`fatal`) cannot be cleaned reliably, so it is dropped whole. An ID is kept only if it
+// is safe to print, log and cache (isSafeId); otherwise it becomes "".
+function sanitizeMemory(mem, token) {
+  const acc = { kinds: [], count: 0, fatal: null, token };
+  const clean = (v) => redactDeep(String(v), acc);
+  const id = typeof mem.id === "number" && Number.isFinite(mem.id) ? String(mem.id) : mem.id;
+  const out = { ...mem, id: isSafeId(id, token) ? id : "", type: clean(mem.type), content: clean(mem.content), tags: mem.tags.map(clean) };
+  return acc.fatal ? null : out;
 }
 
-export function parseSearchResults(raw) {
-  return parseRaw(raw).map(sanitizeMemory).filter(Boolean);
+export function parseSearchResults(raw, token) {
+  return parseRecall(raw, token).memories;
 }
 
-function parseRaw(raw) {
-  if (!raw || !raw.trim()) return [];
-  try {
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed)) {
-      return parsed.map((it) => ({
-        id: it.id || it.memory_id || "",
-        type: String(it.type || it.memory_type || "Context"),
-        content: String(it.content || it.text || ""),
-        tags: Array.isArray(it.tags) ? it.tags.map(String) : [],
-        score: it.score ?? it.similarity ?? undefined,
-      }));
-    }
-  } catch { /* not JSON */ }
+// { memories, withheld, structured }: withheld counts records dropped as unsafe; structured
+// says the response was JSON (decoded and sanitized per record, never regexed as wire text).
+export function parseRecall(raw, token) {
+  const { records, withheld, structured } = parseRaw(raw, token);
+  const memories = [];
+  let dropped = withheld;
+  for (const r of records) { const m = sanitizeMemory(r, token); if (m) memories.push(m); else dropped++; }
+  return { memories, withheld: dropped, structured };
+}
+
+function parseRaw(raw, token) {
+  if (!raw || !raw.trim()) return { records: [], withheld: 0, structured: false };
+  let parsed, structured = false;
+  try { parsed = JSON.parse(raw); structured = true; } catch { /* not JSON */ }
+  if (structured && Array.isArray(parsed)) {
+    const records = parsed.filter((it) => it && typeof it === "object").map((it) => ({
+      id: it.id || it.memory_id || "",
+      type: String(it.type || it.memory_type || "Context"),
+      content: String(it.content || it.text || ""),
+      tags: Array.isArray(it.tags) ? it.tags.map(String) : [],
+      score: it.score ?? it.similarity ?? undefined,
+    }));
+    return { records, withheld: 0, structured };
+  }
+  if (structured) {
+    // Any other JSON shape: decode and scrub every string, then treat the clean
+    // re-serialization as plain text. Regexing the wire form would miss \"-escaped values.
+    const acc = { kinds: [], count: 0, fatal: null, token };
+    const clean = redactDeep(parsed, acc);
+    if (acc.fatal) return { records: [], withheld: 1, structured };
+    raw = typeof clean === "string" ? clean : JSON.stringify(clean);
+  }
+  if (token) raw = raw.split(token).join("[redacted:token]");
 
   // Redact the whole text before any splitting: a multi-line secret must not be cut in two.
+  // An unterminated key header carries its own label, so the record that held it is known.
   const r = redactSecrets(raw);
   const isFound = /^Found\s+\d+\s+memories:/i.test(r.text.trim());
-  if (r.fatal && !isFound) return []; // unterminated key in unstructured text: its body lines cannot be told apart
+  if (r.fatal && !isFound) return { records: [], withheld: 1, structured }; // unstructured: its body lines cannot be told apart
   const text = r.text;
 
   if (isFound) {
     const memories = [];
+    let withheld = 0;
     const lines = text.split("\n");
     let current = [];
     const flush = () => {
       if (current.length === 0) return;
       const raw = current.join("\n").trim();
       if (!raw) return;
+      // A key body is base64, which can never start a "N. " record line, so it stays in its
+      // header's record: drop that record whole.
+      if (raw.includes(UNTERMINATED)) { withheld++; return; }
       const idMatch = raw.match(/(?:^|\n)ID:\s*([^\s]+)/i);
       const scoreMatch = raw.match(/\bscore=([0-9.]+)/i);
       const firstLine = raw.split("\n")[0] || raw;
@@ -62,9 +89,9 @@ function parseRaw(raw) {
       else if (current.length > 0) current.push(line.trim());
     }
     flush();
-    return memories;
+    return { records: memories, withheld, structured };
   }
-  return text.split("\n").filter((l) => l.trim()).map((l) => ({ id: "", type: "Context", content: l.trim(), tags: [] }));
+  return { records: text.split("\n").filter((l) => l.trim()).map((l) => ({ id: "", type: "Context", content: l.trim(), tags: [] })), withheld: 0, structured };
 }
 
 function truncateToBytes(value, maxBytes) {
@@ -102,7 +129,8 @@ function dedupe(memories, all, seen) {
 }
 
 // client: { recall(query, opts) => Promise<{ text }> }
-export async function startupRecall(client, config, section = config.startupRecall) {
+// token: the resolved bearer token, stripped from results (see sanitizeMemory).
+export async function startupRecall(client, config, section = config.startupRecall, token) {
   const sc = section;
   if (!sc?.enabled) return { text: "", count: 0, truncated: false, ids: [] };
   const all = [], seen = new Set();
@@ -112,13 +140,13 @@ export async function startupRecall(client, config, section = config.startupReca
     sc.queries.map((query) => client.recall(query, { limit: sc.limit, tags: sc.tags, tagMode: sc.tagMode })),
   );
   for (const r of settled) {
-    if (r.status === "fulfilled") dedupe(parseSearchResults(r.value.text), all, seen);
+    if (r.status === "fulfilled") dedupe(parseSearchResults(r.value.text, token), all, seen);
   }
   const { text, included, overflowed } = formatMemoriesForContext(all, sc.maxBytes);
   return { text, count: all.length, truncated: included < all.length || overflowed, ids: all.map((m) => m.id).filter(Boolean) };
 }
 
-export async function turnRecall(client, prompt, project, config, excludeIds = new Set()) {
+export async function turnRecall(client, prompt, project, config, excludeIds = new Set(), token) {
   const tc = config.turnRecall;
   if (!tc?.enabled) return { text: "", count: 0, truncated: false, ids: [] };
   const query = project?.projectLabel ? prompt + " " + project.projectLabel : prompt;
@@ -131,7 +159,7 @@ export async function turnRecall(client, prompt, project, config, excludeIds = n
       limit: rc.limit, tags, tagMode: "any", contextTypes: rc.contextTypes,
       expandRelations: rc.expandRelations, expandEntities: rc.expandEntities,
     });
-    memories = parseSearchResults(text).filter((m) => !m.id || !excludeIds.has(m.id));
+    memories = parseSearchResults(text, token).filter((m) => !m.id || !excludeIds.has(m.id));
   } catch { return { text: "", count: 0, truncated: false, ids: [] }; }
   const { text, included, overflowed } = formatMemoriesForContext(memories, rc.maxBytes);
   return { text, count: memories.length, truncated: included < memories.length || overflowed, ids: memories.map((m) => m.id).filter(Boolean) };

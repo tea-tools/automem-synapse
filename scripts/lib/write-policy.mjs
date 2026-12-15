@@ -1,5 +1,5 @@
 // Ported/adapted from pi-automem-bridge/src/write-policy.ts
-import { scanForSecrets, redactSecrets, scanPayload, isCredentialPair } from "./secret-scan.mjs";
+import { scanForSecrets, scanPayload, redactDeep } from "./secret-scan.mjs";
 
 const VALID_TYPES = new Set(["Decision", "Pattern", "Preference", "Style", "Habit", "Insight", "Context"]);
 
@@ -36,26 +36,6 @@ function redactCandidate(input, wp) {
   for (const k of ["content", "tags", "metadata", "category", "source"]) if (out[k] != null) out[k] = redactDeep(out[k], acc);
   return { input: out, redactions: { kinds: acc.kinds, count: acc.count }, fatal: acc.fatal };
 }
-// { "password": "S3cr3t..." }: the key is kept, the value goes.
-function redactPair(acc) {
-  if (!acc.kinds.includes("secret-assignment")) acc.kinds.push("secret-assignment");
-  acc.count += 1;
-  return "[redacted:secret-assignment]";
-}
-function redactDeep(v, acc) {
-  if (typeof v === "string") {
-    const r = redactSecrets(v);
-    for (const k of r.kinds) if (!acc.kinds.includes(k)) acc.kinds.push(k);
-    acc.count += r.count;
-    acc.fatal ||= r.fatal;
-    return r.text;
-  }
-  if (v === null || typeof v === "number" || typeof v === "boolean") return v;
-  if (Array.isArray(v)) return v.map((x) => redactDeep(x, acc));
-  if (Object.getPrototypeOf(v) === Object.prototype) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, isCredentialPair(k, x) ? redactPair(acc) : redactDeep(x, acc)]));
-  return redactDeep(safeStringify(v), acc); // any other shape is serialized, never forwarded unscanned
-}
-
 export function evaluateWritePolicy(rawInput, config) {
   const wp = config.writePolicy || {};
   const beh = config.behavior || {};

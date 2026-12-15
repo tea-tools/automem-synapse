@@ -150,7 +150,7 @@ test("redacted output re-scans clean", () => {
 
 test("clean text is unchanged", () => {
   const s = "User prefers Vitest over Jest; never put password = anything in a file";
-  assert.deepEqual(redactSecrets(s), { text: s, kinds: [], count: 0, fatal: null, fatalAt: -1 });
+  assert.deepEqual(redactSecrets(s), { text: s, kinds: [], count: 0, fatal: null });
 });
 
 test("overlapping matches merge into one span (no credential fragment survives)", () => {

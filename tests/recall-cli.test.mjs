@@ -31,3 +31,43 @@ test("/automem-recall prints only an error class, never error text", async () =>
   assert.equal(out, "Recall failed: other\n");
   assert.equal(out.includes("hunter2") || out.includes("sk-ant") || out.includes("BBBB"), false);
 });
+
+// ---- final fix wave ----
+const textClient = new URL("./fixtures/mock-client-text.mjs", import.meta.url).href;
+async function cliWith(text, token = "tok") {
+  const dir = await mkdtemp(join(tmpdir(), "amsyn-cli-"));
+  const config = join(dir, "c.json");
+  await writeFile(config, JSON.stringify({ observability: { logFile: join(dir, "l") } }));
+  const env = { ...process.env, AUTOMEM_CONFIG_PATH: config, AUTOMEM_SYNAPSE_TEST_CLIENT: textClient, AUTOMEM_API_KEY: token, MOCK_RECALL_TEXT: text };
+  return new Promise((res, rej) => execFile(process.execPath, [cli, "anything"], { env }, (e, so) => (e ? rej(e) : res(so))));
+}
+
+test("C1: /automem-recall withholds a Bearer-overlapped unterminated key", async () => {
+  const out = await cliWith("note Bearer -----BEGIN " + "PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC" + "QWERTY");
+  assert.equal(out.includes("MIIEvQ"), false, out);
+  assert.match(out, /withheld/);
+});
+
+test("I5: /automem-recall decodes JSON and redacts an escaped quoted assignment", async () => {
+  const val = "sample" + "123456";
+  const out = await cliWith(JSON.stringify([{ id: "m1", type: "Decision", content: `cfg password="${val}" end`, tags: ["t"] }]));
+  assert.equal(out.includes(val), false, out);
+  assert.match(out, /\[redacted:secret-assignment\]/);
+  assert.match(out, /m1/);
+});
+
+test("I5: /automem-recall withholds an unsafe JSON record and says so", async () => {
+  const out = await cliWith(JSON.stringify([{ id: "bad", content: "-----BEGIN " + "PRIVATE KEY-----\nMIIEvQIBADAN" }, { id: "ok", content: "fine" }]));
+  assert.equal(out.includes("MIIEvQ"), false, out);
+  assert.match(out, /fine/);
+  assert.match(out, /1 record withheld/);
+});
+
+test("I4: /automem-recall strips the exact token from text and JSON results", async () => {
+  const tok = "Zq9" + "opaqueTokenValue_77";
+  for (const text of [`Found 1 memories:\n\n1. echo ${tok} score=0.5\n   ID: m1`, JSON.stringify([{ id: "m1", content: "echo " + tok }])]) {
+    const out = await cliWith(text, tok);
+    assert.equal(out.includes(tok), false, out);
+    assert.match(out, /\[redacted:token\]/);
+  }
+});
