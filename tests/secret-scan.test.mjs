@@ -226,3 +226,39 @@ test("encrypted and DSA private keys are detected and redacted", () => {
     assert.equal(redactSecrets(head + "\nMIIF").fatal, "private-key-unterminated", t);
   }
 });
+
+// ── underscore/dash/dot-joined credential keys in content ─────────────────────
+test("credential word at the end of a joined identifier is caught and its value redacted", () => {
+  for (const [input, value] of [
+    ["db_password: S3cr3tPass" + "2024", "S3cr3tPass2024"],
+    ["AWS_SECRET=abcd1234" + "efgh5678", "abcd1234efgh5678"],
+    ['my-api-token: "S3cr3tToken' + '99"', "S3cr3tToken99"],
+    ["cfg.db.password = S3cr3tPass" + "2024", "S3cr3tPass2024"],
+  ]) {
+    const r = redactSecrets(`set ${input} today`);
+    assert.match(r.text, /\[redacted:secret-assignment\]/, input);
+    assert.equal(r.text.includes(value), false, r.text);
+    assert.deepEqual(scanForSecrets(r.text), [], r.text);
+  }
+});
+
+test("a credential word that does not END the identifier stays clean", () => {
+  for (const s of [
+    "password_reset: enabled1234",
+    "token_count: 1234567890",
+    "the token_count is 12",
+    "the password_reset flow",
+    'see the "credentials" doc',
+  ]) {
+    assert.deepEqual(scanForSecrets(s), [], s);
+    assert.equal(redactSecrets(s).text, s, s);
+  }
+  assert.ok(scanForSecrets("--password=S3cr3tPass" + "2024").length > 0, "CLI flag form still caught");
+});
+
+test("joined-identifier matching stays linear on long underscore runs", () => {
+  const t = Date.now();
+  redactSecrets("a_".repeat(50000));
+  redactSecrets("ab-".repeat(30000) + "password: S3cr3tPass" + "2024");
+  assert.ok(Date.now() - t < 1000, `took ${Date.now() - t} ms`);
+});

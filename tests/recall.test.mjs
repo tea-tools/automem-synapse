@@ -92,3 +92,10 @@ test("sanitization applies to the injected text of startupRecall and turnRecall"
     assert.doesNotMatch(r.text, /sk-ant-/);
   }
 });
+
+test("recall redacts an underscore-joined credential key's value", () => {
+  const mems = parseSearchResults("Found 1 memories:\n\n1. cfg db_password: S3cr3tPass" + "2024 [t] score=0.5\n   ID: m1");
+  const all = JSON.stringify(mems);
+  assert.match(all, /\[redacted:/);
+  assert.equal(all.includes("S3cr3tPass2024"), false, all);
+});

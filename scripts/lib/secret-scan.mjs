@@ -1,4 +1,8 @@
 // Ported from pi-automem-bridge/src/secret-scan.ts
+// secret-assignment: the credential word may END an identifier joined by _ - . (db_password,
+// AWS_SECRET, my-api-token) but not start one (password_reset, token_count stay clean).
+// The lookbehind lets a match start only at the head of an identifier; without it every
+// position inside a long a_b_c… run re-scans the run (quadratic: 100 KB took ~6 s).
 // The two halves of the secret-assignment rule, shared with isCredentialPair (key/value pairs).
 const CRED_WORD = String.raw`(?:api[_-]?key|token|secret|password|passwd|credential)s?`;
 const CRED_VALUE = String.raw`(?!<|your[-_]|example|placeholder|xxx|\.\.\.|\{\{|REDACTED)(?:(?=[A-Za-z0-9_\-\/+=.]*[0-9])[A-Za-z0-9_\-\/+=.]{10,}|[A-Za-z0-9_\-\/+=.]{16,})`;
@@ -34,7 +38,7 @@ const SECRET_PATTERNS = [
   // Trade accepted: a short, all-lowercase, dictionary-word credential is no longer caught
   // HERE. The 11 shape-based rules above still catch every known token format regardless of
   // assignment syntax, and a test asserts that explicitly.
-  { kind: "secret-assignment", regex: new RegExp(`\\b${CRED_WORD}\\b['"]?\\s*[:=]\\s*['"]?${CRED_VALUE}`, "i") },
+  { kind: "secret-assignment", regex: new RegExp(`(?<![A-Za-z0-9]|[A-Za-z0-9][_.-])(?:[A-Za-z0-9]+[_.-])*${CRED_WORD}\\b['"]?\\s*[:=]\\s*['"]?${CRED_VALUE}`, "i") },
   { kind: "connection-string", regex: /\b(?:postgres|mysql|mongodb|redis):\/\/[^\s]+/i },
 ];
 
