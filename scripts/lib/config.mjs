@@ -5,7 +5,7 @@ import { validCommand } from "./token.mjs";
 
 export const DEFAULTS = {
   mcpServerName: "automem",
-  server: { url: "https://mcp-automem-production-650a.up.railway.app/mcp", tokenEnv: "AUTOMEM_API_KEY", token: "" },
+  server: { url: "https://mcp-automem-production-650a.up.railway.app/mcp", tokenEnv: "AUTOMEM_API_KEY", token: "", tokenCommandBackoffMs: 300000 },
   startupRecall: { enabled: true, queries: ["user preferences working style", "current environment", "active projects and recent decisions"], tags: [], tagMode: "any", limit: 5, maxBytes: 4000, timeoutMs: 12000 },
   subagentRecall: { enabled: true, queries: ["user preferences working style", "current environment", "active projects and recent decisions"], tags: [], tagMode: "any", limit: 3, maxBytes: 2000, timeoutMs: 7000 },
   turnRecall: { enabled: true, limit: 5, maxBytes: 3000, timeoutMs: 7000, contextTypes: [], expandRelations: false, expandEntities: false },
@@ -66,6 +66,9 @@ export function loadConfig(path = defaultConfigPath()) {
   cfg.server.token = Object.hasOwn(cfg.server, "tokenCommand")
     ? process.env[tokenEnv] || ""
     : process.env[tokenEnv] || cfg.server.token || "";
+  // Internal, not a user setting: always derived, so a config value can't point it elsewhere.
+  const logFile = cfg.observability.logFile;
+  cfg.server.tokenBackoffFile = typeof logFile === "string" && logFile ? logFile + ".token-backoff.json" : undefined;
   // Field names only, never values: they may be secrets or paths.
   const w = [];
   if (user.mcpServerName !== undefined && dropped) w.push(`mcpServerName: ignored ${dropped} invalid ${dropped === 1 ? "entry" : "entries"}`);

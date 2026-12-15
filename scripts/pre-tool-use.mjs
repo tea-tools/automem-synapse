@@ -1,11 +1,12 @@
 import { loadConfig } from "./lib/config.mjs";
 import { evaluateWritePolicy, evaluateEditPolicy } from "./lib/write-policy.mjs";
-import { scanPayload, redactSecrets } from "./lib/secret-scan.mjs";
+import { scanPayload } from "./lib/secret-scan.mjs";
+import { classifyError } from "./lib/error-class.mjs";
 import { parseSearchResults } from "./lib/recall.mjs";
 import { appendLog } from "./lib/log.mjs";
 import { matchWriteTool } from "./lib/write-tools.mjs";
 import { getClientFactory, readStdin } from "./lib/runtime.mjs";
-import { resolveToken, hookDeadline, redact } from "./lib/token.mjs";
+import { resolveToken, hookDeadline } from "./lib/token.mjs";
 
 // systemMessage is shown to the user; an allow's permissionDecisionReason is not.
 function emit(decision, reason, updatedInput, systemMessage) {
@@ -43,8 +44,7 @@ function pick(obj, keys) {
 
 (async () => {
   const deadline = hookDeadline(10); // hooks.json PreToolUse timeout
-  // Declared out here so every catch below can redact a token that reached an error string.
-  let config, suffix, corr = {}, tok = { token: "" };
+  let config, suffix, corr = {};
   try {
     const event = JSON.parse(await readStdin());
     config = loadConfig();
@@ -165,7 +165,7 @@ function pick(obj, keys) {
     // dedupe (network; degrade gracefully on failure)
     if (config.writePolicy.dedupeBeforeWrite && candidate.content) {
       try {
-        tok = await resolveToken(config.server, deadline);
+        const tok = await resolveToken(config.server, deadline);
         if (tok.error) throw new Error("token command failed: " + tok.error);
         // source "none": no token configured — dedupe runs anonymously, exactly as before.
         const timeoutMs = Math.min(config.turnRecall.timeoutMs, deadline - Date.now());
@@ -177,7 +177,7 @@ function pick(obj, keys) {
         if (hit) return finish("ask", `Possible duplicate of memory ${hit.id}. Update it (mcp__${m.server}__update_memory) instead, or confirm a new store.`, updated, red, { dup: hit.id });
       } catch (e) {
         // dedupe degrades open (local policy already passed) but the degrade is recorded, not silent.
-        appendLog(config.observability.logFile, { hook: "PreToolUse", tool: suffix, ...corr, dedupe: "degraded", error: redactSecrets(redact(String(e), tok.token)).text });
+        appendLog(config.observability.logFile, { hook: "PreToolUse", tool: suffix, ...corr, dedupe: "degraded", error: classifyError(e) });
       }
     }
 
@@ -190,13 +190,13 @@ function pick(obj, keys) {
 
     // auto → allow with transparent normalization.
     return finish("allow", "Vetted by automem-synapse", updated, red, { normalized: true });
-  } catch (err) {
+  } catch {
     // FAIL-CLOSED: never let an unvetted write through on error. Set the exit code
     // FIRST so the guarantee holds even if appendLog/emit themselves throw.
     process.exitCode = 2;
-    // An error string can quote input (e.g. a JSON parse error), so redact secrets as well as the token.
-    let msg = "gate error";
-    try { msg = redactSecrets(redact(String(err), tok.token)).text; } catch { /* keep the generic message */ }
+    // A local exception's text can quote input (a JSON parse error quotes stdin, and "position 503"
+    // would read as a status), so it is never classified from its text: always "gate-error".
+    const msg = "gate-error";
     try { appendLog(config?.observability?.logFile, { hook: "PreToolUse", tool: suffix, ...corr, decision: "deny", error: msg }); } catch { /* ignore */ }
     try { emit("deny", "automem-synapse gate error (fail-closed): " + msg); } catch { /* ignore */ }
     process.exit(2);

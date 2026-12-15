@@ -229,7 +229,8 @@ test("slow command still emits a decision before the hook timeout", async () => 
   const ms = Date.now() - t0;
   assert.ok(ms < 10000, `took ${ms} ms`); // hooks.json PreToolUse timeout is 10 s
   assert.equal(JSON.parse(stdout).hookSpecificOutput.permissionDecision, "allow");
-  assert.ok((await readFile(f.log, "utf8")).includes("token command failed: timeout"));
+  const degraded = (await readFile(f.log, "utf8")).trim().split("\n").map((l) => JSON.parse(l)).find((l) => l.dedupe === "degraded");
+  assert.equal(degraded.error, "timeout"); // a fixed class, not free text
 });
 
 // ---------------------------------------------------------------------------
@@ -405,6 +406,16 @@ test("fail-closed error output never echoes a secret from malformed stdin", asyn
   assert.equal(code, 2);
   assert.equal(JSON.parse(stdout).hookSpecificOutput.permissionDecision, "deny");
   assert.equal(leaks(stdout), false, stdout);
+});
+
+test("fail-closed deny reason carries only the gate-error class", async () => {
+  // Malformed stdin quoting prose and a number that looks like a status code.
+  const { code, stdout } = await runHook(hook, `{"tool_input":{"content":"Chose 503 over Y; prefers tea"}} oops`, base);
+  assert.equal(code, 2);
+  const out = JSON.parse(stdout).hookSpecificOutput;
+  assert.equal(out.permissionDecision, "deny");
+  assert.equal(out.permissionDecisionReason, "automem-synapse gate error (fail-closed): gate-error");
+  assert.equal(stdout.includes("prefers tea"), false);
 });
 
 test("a secret-assignment value's tail past the scan charset is not stored", async () => {

@@ -117,3 +117,14 @@ test("whitespace-only name is dropped with a warning; null timeout does not warn
   assert.ok((await warningsFor({ mcpServerName: ["  ", "mem"] })).includes("mcpServerName: ignored 1 invalid entry"));
   assert.deepEqual(await warningsFor({ server: { tokenCommand: ["x"], tokenCommandTimeoutMs: null } }), []);
 });
+
+test("backoff defaults and the derived marker path", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "amsyn-cfg-"));
+  const p = join(dir, "c.json");
+  await writeFile(p, JSON.stringify({ server: { tokenBackoffFile: "/elsewhere" }, observability: { logFile: join(dir, "l.log") } }));
+  const cfg = loadConfig(p);
+  assert.equal(cfg.server.tokenCommandBackoffMs, 300000);
+  assert.equal(cfg.server.tokenBackoffFile, join(dir, "l.log") + ".token-backoff.json"); // user value can't win
+  await writeFile(p, JSON.stringify({ observability: { logFile: "" } }));
+  assert.equal(loadConfig(p).server.tokenBackoffFile, undefined);
+});

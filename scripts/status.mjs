@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { getClientFactory } from "./lib/runtime.mjs";
 import { matcherMismatch } from "./lib/write-tools.mjs";
 import { resolveToken, hookDeadline } from "./lib/token.mjs";
+import { classifyError } from "./lib/error-class.mjs";
 
 // This used to `readFileSync` the entire log. The log is append-only and nothing rotates it,
 // so that read grew for the life of the install, and it was already reading far more than
@@ -103,7 +104,9 @@ function tailLog(file) {
     // longer surfaces. That is the intended trade — the field answers "did something break
     // lately", and a months-old deny resurfacing forever was noise, not signal.
     const lastFailure = [...lines].reverse().find((l) => l.error || l.decision === "deny" || l.outcome === "failure" || l.token === "command-failed") || null;
-    return { last, lastFailure, writeOutcomes: correlate(lines.slice(-CORRELATION_WINDOW)) };
+    // Lines written before #17 can carry verbatim error text; print only its class.
+    const masked = (l) => (l && typeof l === "object" && "error" in l ? { ...l, error: classifyError(l.error) } : l);
+    return { last: masked(last), lastFailure: masked(lastFailure), writeOutcomes: correlate(lines.slice(-CORRELATION_WINDOW)) };
   } catch { return { last: null, lastFailure: null, writeOutcomes: null }; }
 }
 async function preToolUseMatcher() {
@@ -115,7 +118,7 @@ async function preToolUseMatcher() {
 }
 (async () => {
   const config = loadConfig();
-  const tok = await resolveToken(config.server, hookDeadline(10));
+  const tok = await resolveToken(config.server, hookDeadline(10), { ignoreBackoff: true }); // a human asked: always retry
   let healthy = false, status = 0, memoryCount = null;
   try {
     const createClient = await getClientFactory();

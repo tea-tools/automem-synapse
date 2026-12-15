@@ -37,7 +37,7 @@ The plugin wires six Claude Code hooks:
 | `UserPromptSubmit` | Runs per-turn recall before each prompt; injects relevant memories as additional context. |
 | `PreToolUse` | Intercepts `mcp__automem__store_memory`, `update_memory`, `delete_memory`, and `associate_memories`; runs the write gate; returns `allow`, `ask` (with reason), or `deny`. |
 | `PostToolUse` | Records that a gated write actually succeeded. Logs the outcome only — never the stored content. |
-| `PostToolUseFailure` | Records that a gated write failed after clearing the gate (timeout, 5xx, expired token), with a length-capped error string. |
+| `PostToolUseFailure` | Records that a gated write failed after clearing the gate (timeout, 5xx, expired token), with a fixed error class (`timeout`, `http-<status>`, `network`, `other`), never the error text. |
 
 The gate's `allow` is a record of permission, not of persistence. The two `PostTool*` hooks close that loop so `/automem-status` can report writes that passed the gate and then failed — or that were never confirmed at all — instead of showing a clean log while memories silently fail to save.
 
@@ -117,6 +117,7 @@ The macOS Keychain works the same way: `["/usr/bin/security", "find-generic-pass
 - **An argument list, not a shell string.** The command runs without a shell (no pipes, `~`, or `$VARS`), so use absolute paths.
 - **Limits:** it must finish within `tokenCommandTimeoutMs` (default `5000`), and always before the hook's own timeout. Stdout and stderr are each capped at 8 KB, and more on either counts as a failure. The output must be a single line of token characters (letters, digits, `._~+/=-`).
 - **Failures stay quiet.** Recall is skipped, dedupe degrades open, the log records `{"token":"command-failed","reason":…}` without the command's output, and `/automem-status` reports `tokenSource` and `tokenError`.
+- **Failures back off.** After a `timeout`, `exit`, `empty`, `malformed` or `not-found` failure, no hook runs the command again for `tokenCommandBackoffMs` (default `300000`, 5 minutes; `0` disables). Those hooks log reason `backoff` and skip it, so a broken or slow credential command doesn't stall every hook. The backoff is recorded in a marker file next to the log, `<observability.logFile>.token-backoff.json`, which holds only `until` (ms epoch) and `reason`. An env-var token is never blocked by it. `/automem-status` always runs the command, and a success there (or in any hook) deletes the marker. To retry at once, run `/automem-status` or delete the file.
 - **Trust boundary:** the config file, and any file `AUTOMEM_CONFIG_PATH` points to, is now executable configuration. Anyone who can write it can run a program as you.
 - `tests/smoke/live-recall` stays env-only. It is skipped unless `AUTOMEM_API_KEY` is set, and it never runs `tokenCommand`.
 
@@ -126,7 +127,7 @@ Any key you omit falls back to its default. Three ready-to-edit starting points 
 - **`config.advanced.json`** — every option, filled in with sensible defaults. Copy it, trim what you don't need.
 - **`config.desktop-app.json`** — the Claude desktop app settings only (`mcpServerName` with your connector ID, and `server.tokenCommand`). It contains `<...>` placeholders and **must be edited before use**: replace `<desktop-connector-id>` and the `op://<vault>/<item>/credential` reference. Unedited, it will not work.
 
-Config problems never stop a hook. `/automem-status` also reports `memoryCount` as a number, or `null` when the server's health response has no numeric count. The environment variable `AUTOMEM_SYNAPSE_HOOKS_PATH` (default: unset) is for tests only: it points status at a different `hooks.json`. `/automem-status` lists them under `configWarnings` (default `[]`), naming the field but never its value: dropped `mcpServerName` entries (names are also trimmed), an invalid `server.tokenCommand` or `tokenCommandTimeoutMs`, and an unknown `writePolicy.secretAction`.
+Config problems never stop a hook. `/automem-status` also reports `memoryCount` as a number, or `null` when the server's health response has no numeric count. The environment variable `AUTOMEM_SYNAPSE_HOOKS_PATH` (default: unset) is for tests only: it points status at a different `hooks.json`. `/automem-status` lists them under `configWarnings` (default `[]`), naming the field but never its value: dropped `mcpServerName` entries (names are also trimmed), an invalid `server.tokenCommand` or `tokenCommandTimeoutMs`, and an unknown `writePolicy.secretAction`. Logged errors are fixed classes, never error text: `timeout`, `http-<status>`, `network`, `other`, or `gate-error` (a local failure inside the write gate). `/automem-status` applies the same classes to older log lines, so text logged before this change is not printed.
 
 ### Config reference
 
@@ -137,6 +138,7 @@ Config problems never stop a hook. `/automem-status` also reports `memoryCount` 
 | `server.tokenEnv` | Name of the env var holding the bearer token |
 | `server.tokenCommand` | Argument list run (no shell) when the env var is empty; its stdout is the token. See [Desktop app (macOS)](#desktop-app-macos) |
 | `server.tokenCommandTimeoutMs` | Time limit for `tokenCommand` in ms (default `5000`) |
+| `server.tokenCommandBackoffMs` | After a `tokenCommand` failure, how long in ms hooks skip it (default `300000`; `0` disables). See [Desktop app (macOS)](#desktop-app-macos) |
 | `startupRecall` | Queries, tags, byte budget, and timeout for session-start recall |
 | `subagentRecall` | Recall for subagents: `enabled` (`true`), `queries` (the three `startupRecall` queries), `tags` (`[]`), `tagMode` (`"any"`), `limit` (`3`), `maxBytes` (`2000`), `timeoutMs` (`7000`). See [Subagent recall](#subagent-recall) |
 | `turnRecall` | Per-prompt recall: limits, memory types, relation/entity expansion, timeout |

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -112,4 +112,122 @@ test("redact", () => {
 
 test("missing program", async () => {
   assert.equal((await resolveToken({ token: "", tokenCommand: ["/nonexistent/op"] }, soon())).error, "not-found");
+});
+
+// ---------------------------------------------------------------------------
+// Failure backoff (#20). Tests pass tokenBackoffFile and tokenCommandBackoffMs directly.
+// ---------------------------------------------------------------------------
+const RUNTIME_CODES = ["timeout", "exit", "empty", "malformed", "not-found"];
+async function bo(mode, extra = {}) {
+  const s = await sentinel();
+  const marker = join(s, "..", "log.token-backoff.json");
+  const server = { token: "", tokenCommand: cmd(s, ...mode), tokenCommandBackoffMs: 60000, tokenBackoffFile: marker, ...extra };
+  return { s, marker, server };
+}
+const readMarker = (m) => JSON.parse(readFileSync(m, "utf8"));
+
+test("failure writes a marker with only until and reason", async () => {
+  const { marker, server } = await bo(["exit"]);
+  const t0 = Date.now();
+  assert.equal((await resolveToken(server, soon())).error, "exit");
+  const m = readMarker(marker);
+  assert.deepEqual(Object.keys(m).sort(), ["reason", "until"]);
+  assert.equal(m.reason, "exit");
+  assert.ok(RUNTIME_CODES.includes(m.reason));
+  assert.ok(Number.isFinite(m.until) && m.until >= t0 + 60000 && m.until <= Date.now() + 60000);
+});
+
+test("active backoff skips the command", async () => {
+  const { s, marker, server } = await bo(["ok", "cmdtok"]);
+  writeFileSync(marker, JSON.stringify({ until: Date.now() + 30000, reason: "timeout" }));
+  assert.deepEqual(await resolveToken(server, soon()), { token: "", source: "command", error: "backoff" });
+  assert.equal(existsSync(s), false);
+});
+
+test("expired backoff runs the command", async () => {
+  const { s, marker, server } = await bo(["ok", "cmdtok"]);
+  writeFileSync(marker, JSON.stringify({ until: Date.now() - 1, reason: "timeout" }));
+  assert.equal((await resolveToken(server, soon())).token, "cmdtok");
+  assert.equal(existsSync(s), true);
+});
+
+test("success clears the marker", async () => {
+  const { marker, server } = await bo(["ok", "cmdtok"]);
+  writeFileSync(marker, JSON.stringify({ until: Date.now() - 1, reason: "exit" }));
+  assert.equal((await resolveToken(server, soon())).token, "cmdtok");
+  assert.equal(existsSync(marker), false);
+});
+
+test("ignoreBackoff runs the command and a success clears the marker", async () => {
+  const { s, marker, server } = await bo(["ok", "cmdtok"]);
+  writeFileSync(marker, JSON.stringify({ until: Date.now() + 30000, reason: "exit" }));
+  assert.equal((await resolveToken(server, soon(), { ignoreBackoff: true })).token, "cmdtok");
+  assert.equal(existsSync(s), true);
+  assert.equal(existsSync(marker), false);
+});
+
+test("backoffMs 0 disables", async () => {
+  for (const ms of [0, -1, NaN, "300000"]) {
+    const { s, marker, server } = await bo(["exit"], { tokenCommandBackoffMs: ms });
+    writeFileSync(marker, JSON.stringify({ until: Date.now() + 30000, reason: "exit" }));
+    assert.equal((await resolveToken(server, soon())).error, "exit", String(ms)); // marker ignored: command ran
+    assert.equal(existsSync(s), true);
+    assert.equal(readMarker(marker).until > Date.now() + 1000, true); // untouched, not rewritten from now
+  }
+});
+
+test("no tokenBackoffFile disables", async () => {
+  const s = await sentinel();
+  const server = { token: "", tokenCommand: cmd(s, "exit"), tokenCommandBackoffMs: 60000 };
+  assert.equal((await resolveToken(server, soon())).error, "exit");
+  assert.equal((await resolveToken(server, soon())).error, "exit");
+  assert.equal(readFileSync(s, "utf8").trim().split("\n").length, 2);
+});
+
+test("invalid config does not write a marker", async () => {
+  const { marker, server } = await bo(["exit"], { tokenCommand: "echo x" });
+  assert.equal((await resolveToken(server, soon())).error, "invalid");
+  assert.equal(existsSync(marker), false);
+});
+
+test("pre-spawn timeout (deadline passed) does not write a marker", async () => {
+  const { s, marker, server } = await bo(["exit"]);
+  assert.equal((await resolveToken(server, Date.now() - 1)).error, "timeout");
+  assert.equal(existsSync(s), false);
+  assert.equal(existsSync(marker), false);
+});
+
+test("an active marker never suppresses an env token", async () => {
+  const { marker, server } = await bo(["ok", "cmdtok"], { token: "envtok" });
+  writeFileSync(marker, JSON.stringify({ until: Date.now() + 30000, reason: "exit" }));
+  assert.deepEqual(await resolveToken(server, soon()), { token: "envtok", source: "env-or-config" });
+});
+
+test("a malformed marker is ignored and the command runs", async () => {
+  for (const bad of ["{not json", JSON.stringify({ until: "soon", reason: "exit" }), JSON.stringify({ until: Date.now() + 30000, reason: "bogus" }),
+    JSON.stringify({ until: Date.now() + 30000, reason: "invalid" }), JSON.stringify({ until: Date.now() + 9e9, reason: "exit" }), "null"]) {
+    const { s, marker, server } = await bo(["ok", "cmdtok"]);
+    writeFileSync(marker, bad);
+    assert.equal((await resolveToken(server, soon())).token, "cmdtok", bad);
+    assert.equal(existsSync(s), true);
+  }
+});
+
+test("each runtime failure writes its own reason", async () => {
+  for (const [mode, code] of [[["empty"], "empty"], [["multiline"], "malformed"]]) {
+    const { marker, server } = await bo(mode);
+    assert.equal((await resolveToken(server, soon())).error, code);
+    assert.equal(readMarker(marker).reason, code);
+  }
+  const { marker, server } = await bo([], { tokenCommand: ["/nonexistent/op"] });
+  assert.equal((await resolveToken(server, soon())).error, "not-found");
+  assert.equal(readMarker(marker).reason, "not-found");
+  const t = await bo(["sleep"]);
+  assert.equal((await resolveToken(t.server, Date.now() + 300)).error, "timeout");
+  assert.equal(readMarker(t.marker).reason, "timeout");
+});
+
+test("an unwritable marker path does not break resolution", async () => {
+  const { server } = await bo(["exit"], { tokenBackoffFile: "/nonexistent-dir/x/marker.json" });
+  assert.equal((await resolveToken(server, soon())).error, "exit");
 });

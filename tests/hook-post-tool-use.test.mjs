@@ -81,7 +81,7 @@ test("PostToolUseFailure records a failure outcome with the error captured", asy
   const [line] = await t.lines();
   assert.equal(line.hook, "PostToolUseFailure");
   assert.equal(line.outcome, "failure");
-  assert.equal(line.error, "MCP error -32603: upstream returned 503");
+  assert.equal(line.error, "http-503"); // a fixed class, never the server's text
   assert.equal(line.ms, 4187);
   assert.equal("interrupted" in line, false); // only recorded when the failure WAS an abort
 });
@@ -102,19 +102,51 @@ test("an abort is marked interrupted and survives a missing error string", async
   assert.equal("error" in line, false);
 });
 
-test("a long error is truncated so a server echoing the request cannot fill the log", async () => {
+const failure = (error) => ({
+  session_id: "s1", hook_event_name: "PostToolUseFailure",
+  tool_name: "mcp__automem__store_memory", tool_use_id: "toolu_01ABC", error,
+});
+
+test("errors are logged as a fixed class, one per class", async () => {
+  for (const [error, want] of [
+    ["MCP error: request timed out after 7000ms", "timeout"],
+    ["upstream returned 401 Unauthorized", "http-401"],
+    ["connect ECONNREFUSED 10.0.0.1:443", "network"],
+    ["Exit code 1\n" + "A".repeat(5000), "other"],
+  ]) {
+    const t = await withLog();
+    await run(failure(error), t.env);
+    const [line] = await t.lines();
+    assert.equal(line.error, want, error.slice(0, 40));
+  }
+});
+
+test("echoed memory prose, a short token and a long token all log as other and never appear", async () => {
+  for (const leak of ["Alex prefers dark roast and hates meetings before ten", "abc123xyz", "Zq" + "9".repeat(2) + "Kx".repeat(30)]) {
+    const t = await withLog();
+    await run(failure(`rejected payload: {"content":"${leak}"}`), t.env);
+    const lines = await t.lines();
+    assert.equal(lines[0].error, "other");
+    assert.equal(JSON.stringify(lines).includes(leak), false, leak);
+  }
+});
+
+test("failure error with a bare 32-char token is masked", async () => {
+  const run32 = "A".repeat(10) + "b1C2d3E4f5G6h7J8k9L0mn";
   const t = await withLog();
-  await run({
-    session_id: "s1",
-    hook_event_name: "PostToolUseFailure",
-    tool_name: "mcp__automem__store_memory",
-    tool_use_id: "toolu_01ABC",
-    error: "Exit code 1\n" + "A".repeat(5000),
-  }, t.env);
-  const [line] = await t.lines();
-  assert.ok(line.error.length < 300, `error should be capped, got ${line.error.length}`);
-  assert.match(line.error, /truncated/);
-  assert.match(line.error, /^Exit code 1/); // the diagnostic head is what survives
+  await run(failure("auth failed for " + run32), t.env);
+  const lines = await t.lines();
+  assert.equal(JSON.stringify(lines).includes(run32), false);
+  assert.equal(lines[0].error, "other");
+});
+
+test("env token is masked", async () => {
+  const t = await withLog();
+  const envTok = "envTok" + "Q7".repeat(6);
+  await run(failure(`Bearer ${envTok} rejected`), { ...t.env, AUTOMEM_API_KEY: envTok });
+  const lines = await t.lines();
+  assert.equal(lines[0].error, "other");
+  assert.equal(JSON.stringify(lines).includes(envTok), false);
 });
 
 test("an error echoing a secret is reduced to finding KINDS, never the value", async () => {
@@ -129,7 +161,7 @@ test("an error echoing a secret is reduced to finding KINDS, never the value", a
   }, t.env);
   const raw = JSON.stringify(await t.lines());
   assert.equal(raw.includes(secret), false, "the matched secret value must never reach the log");
-  assert.match(raw, /anthropic-key/); // the kind is what gets recorded
+  assert.equal((await t.lines())[0].error, "other"); // a fixed class; scanner kinds are no longer needed
 });
 
 test("a non-AutoMem tool logs nothing and exits 0", async () => {

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { runHook, expectOk } from "./fixtures/run-hook.mjs";
 import { fileURLToPath } from "node:url";
-import { writeFile, mkdtemp } from "node:fs/promises";
+import { writeFile, readFile, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { existsSync } from "node:fs";
@@ -255,4 +255,42 @@ test("mismatch path end to end", async () => {
   await writeFile(hooksPath, JSON.stringify({ hooks: { PreToolUse: [{ matcher: "mcp__other__store_memory" }] } }));
   const j = await statusExact({ ...envNoConfig(), AUTOMEM_SYNAPSE_TEST_CLIENT: mockClient, AUTOMEM_API_KEY: "tok", AUTOMEM_SYNAPSE_HOOKS_PATH: hooksPath });
   assert.match(j.matcherMismatch, /does not fire/);
+});
+
+test("status ignores backoff and reports the real error", async () => {
+  const f = await tokenFixture(["exit"]);
+  const marker = f.log + ".token-backoff.json";
+  await writeFile(marker, JSON.stringify({ until: Date.now() + 60000, reason: "timeout" }));
+  const j = await statusExact(f.env);
+  assert.equal(j.tokenError, "exit"); // ran the command despite the marker
+  assert.equal(existsSync(f.sentinel), true);
+  assert.equal(JSON.parse(await readFile(marker, "utf8")).reason, "exit");
+});
+
+test("a successful status run clears an existing marker", async () => {
+  const f = await tokenFixture(["ok", "cmdtok"]);
+  const marker = f.log + ".token-backoff.json";
+  await writeFile(marker, JSON.stringify({ until: Date.now() + 60000, reason: "exit" }));
+  const j = await statusExact(f.env);
+  assert.equal(j.tokenError, null);
+  assert.equal(existsSync(marker), false);
+});
+
+test("status classifies error text in old log lines", async () => {
+  const leak = "Alex prefers tea; token abc123xyz";
+  const j = await statusWithLog([
+    { ts: "2026-08-10T00:00:00.000Z", hook: "PreToolUse", tool: "store_memory", decision: "allow", dedupe: "degraded", error: "Error: " + leak },
+    outcome("t1", "failure", { error: "upstream returned 503: " + leak }),
+  ]);
+  assert.equal(JSON.stringify(j).includes(leak), false);
+  assert.equal(j.lastFailure.error, "http-503");
+  assert.equal(j.lastHookResult.error, "http-503");
+  const k = await statusWithLog([outcome("t2", "failure", { error: "network" })]);
+  assert.equal(k.lastFailure.error, "network"); // already-classified values survive
+});
+
+test("a primitive last log line does not null the tail report", async () => {
+  const j = await statusWithLog([outcome("t1", "failure", { error: "network" })].map((r) => JSON.stringify(r)).join("\n") + "\n5\n");
+  assert.equal(j.lastHookResult, 5);
+  assert.equal(j.lastFailure.error, "network");
 });
