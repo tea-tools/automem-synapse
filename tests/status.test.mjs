@@ -294,3 +294,29 @@ test("a primitive last log line does not null the tail report", async () => {
   assert.equal(j.lastHookResult, 5);
   assert.equal(j.lastFailure.error, "network");
 });
+
+// ---- final fix wave ----
+test("I3: status drops a legacy unsafe dup value, keeps a safe one", async () => {
+  const ghp = "ghp_" + "abcdefghijklmnopqrstuvwxyz0123";
+  const j = await statusWithLog([{ hook: "PreToolUse", tool: "store_memory", decision: "deny", dup: { content: "memory text" } }, { hook: "PreToolUse", tool: "store_memory", decision: "ask", dup: ghp }]);
+  assert.equal("dup" in j.lastHookResult, false);
+  assert.equal("dup" in j.lastFailure, false);
+  assert.equal(JSON.stringify(j).includes("ghp_") || JSON.stringify(j).includes("memory text"), false);
+  const k = await statusWithLog([{ hook: "PreToolUse", tool: "store_memory", decision: "ask", dup: "mem-42" }]);
+  assert.equal(k.lastHookResult.dup, "mem-42");
+});
+
+async function statusWithUrl(url) {
+  const dir = await mkdtemp(join(tmpdir(), "amsyn-status-"));
+  const cfgPath = join(dir, "automem-synapse.json");
+  await writeFile(cfgPath, JSON.stringify({ server: { url }, observability: { logFile: join(dir, "l.log") } }));
+  return runStatus(cfgPath);
+}
+
+test("I9: status prints only the server URL's origin", async () => {
+  const pw = "hunter2" + "Pass";
+  assert.equal((await statusWithUrl(`https://user:${pw}@mem.example.com:8443/mcp?sig=abc123#frag`)).serverUrl, "https://mem.example.com:8443");
+  assert.equal((await statusWithUrl("https://mem.example.com/mcp?X-Amz-Signature=deadbeef")).serverUrl, "https://mem.example.com");
+  assert.equal((await statusWithUrl("not a url")).serverUrl, "<invalid url>");
+  assert.equal((await statusWithUrl("file:///etc/passwd")).serverUrl, "<invalid url>");
+});

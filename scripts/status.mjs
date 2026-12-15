@@ -5,6 +5,7 @@ import { getClientFactory } from "./lib/runtime.mjs";
 import { matcherMismatch } from "./lib/write-tools.mjs";
 import { resolveToken, hookDeadline } from "./lib/token.mjs";
 import { classifyError } from "./lib/error-class.mjs";
+import { isSafeId } from "./lib/secret-scan.mjs";
 
 // This used to `readFileSync` the entire log. The log is append-only and nothing rotates it,
 // so that read grew for the life of the install, and it was already reading far more than
@@ -105,7 +106,13 @@ function tailLog(file) {
     // lately", and a months-old deny resurfacing forever was noise, not signal.
     const lastFailure = [...lines].reverse().find((l) => l.error || l.decision === "deny" || l.outcome === "failure" || l.token === "command-failed") || null;
     // Lines written before #17 can carry verbatim error text; print only its class.
-    const masked = (l) => (l && typeof l === "object" && "error" in l ? { ...l, error: classifyError(l.error) } : l);
+    // A `dup` logged before ID validation can be any shape (even memory content): drop it unless safe.
+    const masked = (l) => {
+      if (!l || typeof l !== "object") return l;
+      const out = "error" in l ? { ...l, error: classifyError(l.error) } : { ...l };
+      if ("dup" in out && !isSafeId(out.dup)) delete out.dup;
+      return out;
+    };
     return { last: masked(last), lastFailure: masked(lastFailure), writeOutcomes: correlate(lines.slice(-CORRELATION_WINDOW)) };
   } catch { return { last: null, lastFailure: null, writeOutcomes: null }; }
 }
@@ -115,6 +122,13 @@ async function preToolUseMatcher() {
     const h = JSON.parse(await readFile(process.env.AUTOMEM_SYNAPSE_HOOKS_PATH || new URL("../hooks/hooks.json", import.meta.url), "utf8"));
     return h.hooks?.PreToolUse?.[0]?.matcher || "";
   } catch { return ""; }
+}
+// Origin only (scheme://host[:port]): userinfo, path, query and fragment can carry credentials.
+function displayUrl(url) {
+  try {
+    const u = new URL(url);
+    return u.protocol === "http:" || u.protocol === "https:" ? u.origin : "<invalid url>";
+  } catch { return "<invalid url>"; }
 }
 (async () => {
   const config = loadConfig();
@@ -132,7 +146,7 @@ async function preToolUseMatcher() {
   const matcher = await preToolUseMatcher();
   process.stdout.write(JSON.stringify({
     healthy, status, memoryCount,
-    serverUrl: config.server.url,
+    serverUrl: displayUrl(config.server.url),
     tokenPresent: !!tok.token,
     tokenSource: tok.source,
     tokenError: tok.error ?? null,
