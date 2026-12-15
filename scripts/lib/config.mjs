@@ -72,7 +72,7 @@ export function loadConfig(path = defaultConfigPath()) {
   if (Object.hasOwn(cfg.server, "tokenCommand")) {
     if (!validCommand(cfg.server.tokenCommand)) w.push("server.tokenCommand: must be a non-empty array of non-empty strings; token command will not run");
     const t = cfg.server.tokenCommandTimeoutMs;
-    if (t !== undefined && !(typeof t === "number" && Number.isFinite(t) && t > 0)) w.push("server.tokenCommandTimeoutMs: must be a positive number");
+    if (t != null && !(typeof t === "number" && Number.isFinite(t) && t > 0)) w.push("server.tokenCommandTimeoutMs: must be a positive number");
   }
   if (!["redact", "deny"].includes(cfg.writePolicy.secretAction)) w.push('writePolicy.secretAction: unknown value; using "redact"');
   cfg.configWarnings = w;

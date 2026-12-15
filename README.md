@@ -126,7 +126,7 @@ Any key you omit falls back to its default. Three ready-to-edit starting points 
 - **`config.advanced.json`** — every option, filled in with sensible defaults. Copy it, trim what you don't need.
 - **`config.desktop-app.json`** — the Claude desktop app settings only (`mcpServerName` with your connector ID, and `server.tokenCommand`). It contains `<...>` placeholders and **must be edited before use**: replace `<desktop-connector-id>` and the `op://<vault>/<item>/credential` reference. Unedited, it will not work.
 
-Config problems never stop a hook. `/automem-status` lists them under `configWarnings` (default `[]`), naming the field but never its value: dropped `mcpServerName` entries (names are also trimmed), an invalid `server.tokenCommand` or `tokenCommandTimeoutMs`, and an unknown `writePolicy.secretAction`.
+Config problems never stop a hook. `/automem-status` also reports `memoryCount` as a number, or `null` when the server's health response has no numeric count. The environment variable `AUTOMEM_SYNAPSE_HOOKS_PATH` (default: unset) is for tests only: it points status at a different `hooks.json`. `/automem-status` lists them under `configWarnings` (default `[]`), naming the field but never its value: dropped `mcpServerName` entries (names are also trimmed), an invalid `server.tokenCommand` or `tokenCommandTimeoutMs`, and an unknown `writePolicy.secretAction`.
 
 ### Config reference
 
@@ -146,6 +146,7 @@ Config problems never stop a hook. `/automem-status` lists them under `configWar
 | `writePolicy.secretAction` | What the gate does with a secret in a memory write (default `"redact"`): `"redact"` replaces each secret with `[redacted:<kind>]` and stores the rest; `"deny"` blocks the whole write, as before |
 | `behavior` | Display mode (`hidden`/`summary`/`full`) and content-length limits |
 | `observability.logFile` | Path to the JSONL log of gate decisions **and** write outcomes (default: `~/.claude/automem-synapse.log`). `/automem-status` correlates the two over a bounded recent window; log lines written before write-outcome recording existed carry no correlation key and are reported separately rather than counted as failures |
+| `configWarnings` (status output, not a setting) | Default `[]`. Messages naming an ignored or invalid config field, never its value. Shown by `/automem-status` |
 
 ---
 

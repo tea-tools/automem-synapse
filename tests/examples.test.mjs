@@ -15,6 +15,7 @@ test("example configs are valid JSON and load", async () => {
     await writeFile(p, JSON.stringify(obj));
     const cfg = loadConfig(p);
     assert.equal(typeof cfg.writePolicy.mode, "string");
+    assert.deepEqual(cfg.configWarnings, [], f);
     if (f !== "config.desktop-app.json") assert.equal(Object.hasOwn(cfg.server, "tokenCommand"), false, f);
   }
 });

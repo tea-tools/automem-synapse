@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { writeFile, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { existsSync } from "node:fs";
 
 const status = fileURLToPath(new URL("../scripts/status.mjs", import.meta.url));
 const mockClient = new URL("./fixtures/mock-client.mjs", import.meta.url).href; // file:// URL
@@ -224,6 +225,19 @@ test("memoryCount is null when the health field is not a number", async () => {
   assert.equal(j.memoryCount, null);
   const k = await statusExact({ ...envNoConfig(), AUTOMEM_SYNAPSE_TEST_CLIENT: mockClient, AUTOMEM_API_KEY: "tok", MOCK_HEALTH_BODY: JSON.stringify({ memory_count: 7 }) });
   assert.equal(k.memoryCount, 7);
+  const m = await statusExact({ ...envNoConfig(), AUTOMEM_SYNAPSE_TEST_CLIENT: mockClient, AUTOMEM_API_KEY: "tok", MOCK_HEALTH_BODY: JSON.stringify({ memory_count: "12" }) });
+  assert.equal(m.memoryCount, null);
+});
+
+// Hermeticity guard: with the env token set, a configured tokenCommand must never run.
+test("status does not run tokenCommand when the env token is set", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "amsyn-status-"));
+  const marker = join(dir, "ran");
+  const p = join(dir, "automem-synapse.json");
+  await writeFile(p, JSON.stringify({ server: { tokenCommand: [process.execPath, "-e", "require('fs').writeFileSync(process.argv[1],'x')", marker] }, observability: { logFile: join(dir, "l.log") } }));
+  const j = await runStatus(p);
+  assert.equal(j.tokenSource, "env-or-config");
+  assert.equal(existsSync(marker), false);
 });
 
 test("status shows configWarnings", async () => {

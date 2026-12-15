@@ -113,3 +113,7 @@ test("valid config has no warnings", async () => {
   assert.deepEqual(await warningsFor({ mcpServerName: ["a"], server: { tokenCommand: ["x"], tokenCommandTimeoutMs: 2000 }, writePolicy: { secretAction: "deny" } }), []);
   assert.deepEqual(await warningsFor({}), []);
 });
+test("whitespace-only name is dropped with a warning; null timeout does not warn", async () => {
+  assert.ok((await warningsFor({ mcpServerName: ["  ", "mem"] })).includes("mcpServerName: ignored 1 invalid entry"));
+  assert.deepEqual(await warningsFor({ server: { tokenCommand: ["x"], tokenCommandTimeoutMs: null } }), []);
+});
