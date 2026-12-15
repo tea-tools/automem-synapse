@@ -1,18 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { runHook, expectOk } from "./fixtures/run-hook.mjs";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 
 const hook = fileURLToPath(new URL("../scripts/user-prompt-submit.mjs", import.meta.url));
 const mockClient = new URL("./fixtures/mock-client.mjs", import.meta.url).href; // file:// URL — Windows import() rejects raw C:\ paths
 
-function run(input, env = {}) {
-  return new Promise((resolve) => {
-    const cp = execFile("node", [hook], { env: { ...process.env, ...env } }, (err, stdout) => resolve({ code: err?.code || 0, stdout }));
-    cp.stdin.end(JSON.stringify(input));
-  });
-}
+// Every hook must exit 0; expectOk fails the test on a crash or signal.
+async function run(input, env = {}) { const r = await runHook(hook, input, env); expectOk(r); return r; }
 
 test("prints per-turn recall to stdout", async () => {
   // Unique session id per run: the session-cache persists to the OS temp dir, and a
@@ -34,12 +30,7 @@ import { readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tokenFixture } from "./fixtures/token-setup.mjs";
 
-function runExact(input, env) {
-  return new Promise((resolve) => {
-    const cp = execFile("node", [hook], { env }, (err, stdout, stderr) => resolve({ code: err?.code || 0, stdout, stderr }));
-    cp.stdin.end(JSON.stringify(input));
-  });
-}
+async function runExact(input, env) { const r = await runHook(hook, input, env, { merge: false }); expectOk(r); return r; }
 
 test("recall runs with token from command", async () => {
   const f = await tokenFixture(["ok", "cmdtok"]);
@@ -63,6 +54,8 @@ test("command failure is silent and logs no secret", async () => {
 
 test("turn recall disabled never spawns", async () => {
   const f = await tokenFixture(["ok", "cmdtok"], { turnRecall: { enabled: false } });
-  await runExact({ session_id: randomUUID(), prompt: "work on the gate", cwd: f.dir }, f.env);
+  const r = await runExact({ session_id: randomUUID(), prompt: "work on the gate", cwd: f.dir }, f.env);
+  assert.equal(r.code, 0);
+  assert.equal(r.stdout, "");
   assert.equal(existsSync(f.sentinel), false);
 });

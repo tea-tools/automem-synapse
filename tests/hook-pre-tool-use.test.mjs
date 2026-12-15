@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { runHook, expectOk } from "./fixtures/run-hook.mjs";
 import { fileURLToPath } from "node:url";
 import { readFile, writeFile, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -10,12 +10,8 @@ const hook = fileURLToPath(new URL("../scripts/pre-tool-use.mjs", import.meta.ur
 const mockClient = new URL("./fixtures/mock-client-empty.mjs", import.meta.url).href; // file:// URL (see note in Task 9)
 const throwingClient = new URL("./fixtures/mock-client-throws.mjs", import.meta.url).href;
 
-function run(input, env = {}) {
-  return new Promise((resolve) => {
-    const cp = execFile("node", [hook], { env: { ...process.env, ...env } }, (err, stdout) => resolve({ code: err?.code || 0, stdout }));
-    cp.stdin.end(typeof input === "string" ? input : JSON.stringify(input));
-  });
-}
+// Every hook must exit 0; expectOk fails the test on a crash or signal.
+async function run(input, env = {}) { const r = await runHook(hook, input, env); expectOk(r); return r; }
 const base = { AUTOMEM_SYNAPSE_TEST_CLIENT: mockClient, AUTOMEM_API_KEY: "tok" };
 
 test("non-automem tool is ignored (allow, no output)", async () => {
@@ -44,8 +40,9 @@ test("non-auto-category write in safe-auto asks (not silent allow)", async () =>
 });
 
 test("invalid stdin fails CLOSED (deny + exit 2)", async () => {
-  const { code, stdout } = await run("not json {", base);
+  const { code, signal, stdout } = await runHook(hook, "not json {", base); // expected failure: no expectOk
   assert.equal(code, 2);
+  assert.equal(signal, null);
   assert.equal(JSON.parse(stdout).hookSpecificOutput.permissionDecision, "deny");
 });
 
@@ -162,12 +159,7 @@ import { existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { tokenFixture } from "./fixtures/token-setup.mjs";
 
-function runExact(input, env) {
-  return new Promise((resolve) => {
-    const cp = execFile("node", [hook], { env }, (err, stdout) => resolve({ code: err?.code || 0, stdout }));
-    cp.stdin.end(JSON.stringify(input));
-  });
-}
+async function runExact(input, env) { const r = await runHook(hook, input, env, { merge: false }); expectOk(r); return r; }
 const store = () => ({ session_id: randomUUID(), tool_use_id: randomUUID(), tool_name: "mcp__automem__store_memory", tool_input: { content: "Chose X over Y", type: "Decision", tags: ["Decision"], importance: 0.9 } });
 
 test("dedupe uses command token", async () => {
@@ -179,13 +171,17 @@ test("dedupe uses command token", async () => {
 
 test("delete/associate/update and unrelated tools never spawn", async () => {
   const f = await tokenFixture(["ok", "cmdtok"]);
-  for (const [tool_name, tool_input] of [
-    ["mcp__automem__delete_memory", { memory_id: "m1" }],
-    ["mcp__automem__associate_memories", { memory1_id: "a", memory2_id: "b", type: "RELATES_TO" }],
-    ["mcp__automem__update_memory", { memory_id: "m1", content: "Chose X over Y", tags: ["Decision"] }],
-    ["Bash", { command: "ls" }],
+  // [tool, input, expected decision]; null = no opinion (empty stdout)
+  for (const [tool_name, tool_input, want] of [
+    ["mcp__automem__delete_memory", { memory_id: "m1" }, null],
+    ["mcp__automem__associate_memories", { memory1_id: "a", memory2_id: "b", type: "RELATES_TO" }, "allow"],
+    ["mcp__automem__update_memory", { memory_id: "m1", content: "Chose X over Y", tags: ["Decision"] }, "allow"],
+    ["Bash", { command: "ls" }, null],
   ]) {
-    await runExact({ session_id: randomUUID(), tool_use_id: randomUUID(), tool_name, tool_input }, f.env);
+    const r = await runExact({ session_id: randomUUID(), tool_use_id: randomUUID(), tool_name, tool_input }, f.env);
+    assert.equal(r.code, 0, tool_name);
+    if (want === null) assert.equal(r.stdout, "", tool_name);
+    else assert.equal(JSON.parse(r.stdout).hookSpecificOutput.permissionDecision, want, tool_name);
   }
   assert.equal(existsSync(f.sentinel), false);
 });

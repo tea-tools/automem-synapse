@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -32,6 +32,10 @@ test("SIGTERM-resistant command is killed at the deadline", async () => {
   assert.equal(r.error, "timeout");
   assert.equal(r.token, "");
   assert.ok(Date.now() - t0 < 1500, `took ${Date.now() - t0} ms`);
+  const pid = Number(readFileSync(s, "utf8").trim().split(" ")[1]);
+  assert.ok(pid > 0, "stub should record its pid");
+  await new Promise((res) => setTimeout(res, 200));
+  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" }); // the child was actually killed
 });
 
 test("non-zero exit", async () => {

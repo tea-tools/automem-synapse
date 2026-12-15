@@ -4,7 +4,7 @@ import { appendFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 
 const [sentinel, mode, value] = process.argv.slice(2);
-appendFileSync(sentinel, `${mode}\n`);
+appendFileSync(sentinel, mode === "sleep" ? `${mode} ${process.pid}\n` : `${mode}\n`);
 const hang = () => { process.on("SIGTERM", () => {}); setTimeout(() => {}, 10000); };
 
 switch (mode) {

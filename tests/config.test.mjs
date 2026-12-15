@@ -6,10 +6,15 @@ import { join } from "node:path";
 import { loadConfig, DEFAULTS } from "../scripts/lib/config.mjs";
 
 test("missing config file returns defaults with token from env", async () => {
+  const saved = process.env.AUTOMEM_API_KEY;
   process.env.AUTOMEM_API_KEY = "tok-123";
-  const cfg = loadConfig("C:/nonexistent/automem-synapse.json");
-  assert.equal(cfg.writePolicy.mode, "safe-auto");
-  assert.equal(cfg.server.token, "tok-123");
+  try {
+    const cfg = loadConfig("C:/nonexistent/automem-synapse.json");
+    assert.equal(cfg.writePolicy.mode, "safe-auto");
+    assert.equal(cfg.server.token, "tok-123");
+  } finally {
+    if (saved === undefined) delete process.env.AUTOMEM_API_KEY; else process.env.AUTOMEM_API_KEY = saved;
+  }
 });
 
 test("user config overrides defaults shallowly per section", async () => {

@@ -1,17 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { runHook, expectOk } from "./fixtures/run-hook.mjs";
 import { fileURLToPath } from "node:url";
 
 const hook = fileURLToPath(new URL("../scripts/session-start.mjs", import.meta.url));
 const mockClient = new URL("./fixtures/mock-client.mjs", import.meta.url).href; // file:// URL — Windows import() rejects raw C:\ paths
 
-function run(input, env = {}) {
-  return new Promise((resolve) => {
-    const cp = execFile("node", [hook], { env: { ...process.env, ...env } }, (err, stdout) => resolve({ code: err?.code || 0, stdout }));
-    cp.stdin.end(typeof input === "string" ? input : JSON.stringify(input)); // raw string ⇒ genuinely malformed stdin (JSON.stringify would make it valid)
-  });
-}
+// Every hook must exit 0; expectOk fails the test on a crash or signal.
+async function run(input, env = {}) { const r = await runHook(hook, input, env); expectOk(r); return r; }
 
 test("emits additionalContext on startup", async () => {
   const { stdout } = await run({ session_id: "s1", source: "startup", cwd: "C:/x" }, { AUTOMEM_SYNAPSE_TEST_CLIENT: mockClient, AUTOMEM_API_KEY: "tok" });
@@ -53,12 +49,7 @@ import { existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { tokenFixture } from "./fixtures/token-setup.mjs";
 
-function runExact(input, env) {
-  return new Promise((resolve) => {
-    const cp = execFile("node", [hook], { env }, (err, stdout) => resolve({ code: err?.code || 0, stdout }));
-    cp.stdin.end(JSON.stringify(input));
-  });
-}
+async function runExact(input, env) { const r = await runHook(hook, input, env, { merge: false }); expectOk(r); return r; }
 
 test("startup recall uses command token", async () => {
   const f = await tokenFixture(["ok", "cmdtok"]);
@@ -70,8 +61,9 @@ test("startup recall uses command token", async () => {
 test("disabled or no queries never spawns", async () => {
   for (const startupRecall of [{ enabled: false }, { queries: [] }]) {
     const f = await tokenFixture(["ok", "cmdtok"], { startupRecall });
-    const { code } = await runExact({ session_id: randomUUID(), source: "startup", cwd: f.dir }, f.env);
+    const { code, stdout } = await runExact({ session_id: randomUUID(), source: "startup", cwd: f.dir }, f.env);
     assert.equal(code, 0);
+    assert.equal(stdout, "");
     assert.equal(existsSync(f.sentinel), false, JSON.stringify(startupRecall));
   }
 });

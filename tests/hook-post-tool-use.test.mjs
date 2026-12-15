@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { runHook, expectOk } from "./fixtures/run-hook.mjs";
 import { fileURLToPath } from "node:url";
 import { readFile, writeFile, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -8,12 +8,8 @@ import { join } from "node:path";
 
 const hook = fileURLToPath(new URL("../scripts/post-tool-use.mjs", import.meta.url));
 
-function run(input, env = {}) {
-  return new Promise((resolve) => {
-    const cp = execFile("node", [hook], { env: { ...process.env, ...env } }, (err, stdout) => resolve({ code: err?.code || 0, stdout }));
-    cp.stdin.end(typeof input === "string" ? input : JSON.stringify(input));
-  });
-}
+// Every hook must exit 0; expectOk fails the test on a crash or signal.
+async function run(input, env = {}) { const r = await runHook(hook, input, env); expectOk(r); return r; }
 
 // Each test gets its own log file + config, so assertions are on lines this test wrote.
 async function withLog() {
