@@ -29,7 +29,7 @@ import { classifyError } from "./lib/error-class.mjs";
       return;
     }
     const r = redactSecrets(text || "", tok.token); // token spans found alongside every other rule
-    process.stdout.write(r.fatal ? "Recall output withheld: it contained an unterminated private key.\n" : r.text || "No memories found.\n");
+    process.stdout.write(r.fatal ? "Recall output withheld: it contained credential text that could not be safely redacted.\n" : r.text || "No memories found.\n");
   } catch (e) {
     // Error text can carry URL userinfo, a token or echoed content: print only its class.
     process.stdout.write("Recall failed: " + classifyError(e) + "\n");

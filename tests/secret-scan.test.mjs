@@ -166,7 +166,7 @@ test("scanPayload sees keys, nested values, and quoted assignments JSON escaping
   assert.ok(scanPayload({ a: [{ b: ANT() }] }).length > 0, "nested value");
   assert.ok(scanPayload({ [GH()]: 1 }).length > 0, "object key");
   const quoted = 'password = "S3cr3tPass2024"';
-  assert.deepEqual(scanForSecrets(JSON.stringify({ t: quoted })), [], "JSON escaping defeats the quoted pattern");
+  assert.ok(scanForSecrets(JSON.stringify({ t: quoted })).length > 0, "W3: JSON-escaped quotes no longer defeat the pattern");
   assert.ok(scanPayload({ t: quoted }).length > 0, "recursive scan still catches it");
 });
 
@@ -384,10 +384,50 @@ test("N2/N3/N1: touched paths stay linear (100 KB each)", () => {
 
 test("containsToken ignores redaction labels but walks decoded keys and values", async () => {
   const { containsToken } = await import("../scripts/lib/secret-scan.mjs");
-  assert.equal(containsToken({ c: "x [redacted:bearer-token] y" }, "tok"), false);
+  assert.equal(containsToken({ c: "x [redacted:bearer-token] y" }, "tok", { exemptLabels: true }), false);
   assert.equal(containsToken({ c: "x tok y" }, "tok"), true);
   assert.equal(containsToken({ ['k a"b']: 1 }, 'a"b'), true);
   const t = Date.now();
   containsToken({ c: "[redacted:x]".repeat(9000) }, "tok");
   assert.ok(Date.now() - t < 1000);
+});
+
+// ---- fix wave 3: fail closed on ambiguous overlap (N2 residual), N6 ----
+test("W3: a credential anchor starting inside a span whose value reaches past it is fatal", () => {
+  for (const s of ["Bearer Bearer privateTail", 'password=sample123456/password="second123456 privateTail"']) {
+    const r = redactSecrets(s);
+    assert.equal(r.fatal, "ambiguous-overlap", s); // the sinks deny / withhold; asserted in the gate and recall tests
+  }
+});
+
+test("W3: prose anchors and fully covered nested anchors are not fatal", () => {
+  const jwt = "eyJhbGciOiJIUzI1NiJ9." + "eyJzdWIiOiIxMjMifQ.abc123";
+  for (const s of [
+    "the password: see vault", "Bearer of bad news", "rotate the token: soon",
+    `token=${jwt} done`, `jwt ${jwt}. Next sentence`, `"token": "Bearer abc123def456"`,
+    "postgres://u:p@h/db?token=abcdef123456 x", '{"password":"S3cr3tPass2024","api_key":"abc123456789"}',
+  ]) assert.equal(redactSecrets(s).fatal, null, s);
+});
+
+test("W3: escaped-quote JSON assignments are detected and fully redacted", () => {
+  const r = redactSecrets('{\\"password\\":\\"a1b2c3d4e5 MARKER1\\"} end');
+  assert.equal(r.text.includes("MARKER1") || r.text.includes("a1b2c3d4e5"), false, r.text);
+});
+
+test("N6: label-shaped caller text never exempts the token", async () => {
+  const { containsToken } = await import("../scripts/lib/secret-scan.mjs");
+  const tok = "opaquesynthetic" + "secret";
+  assert.equal(containsToken(`[redacted:${tok}]`, tok), true);
+  assert.equal(containsToken(`[redacted:${tok}]`, tok, { exemptLabels: true }), true, "only fixed-kind labels are exempt");
+  assert.equal(containsToken("x [redacted:bearer-token] y", "tok", { exemptLabels: true }), false);
+  assert.equal(containsToken("x [redacted:bearer-token] y", "tok"), true, "no exemption unless asked (deny mode, raw input)");
+});
+
+test("W3: the anchor pass stays linear (100 KB)", () => {
+  const cases = ["Bearer ".repeat(15000), ("password=" + "a1b2c3d4e5f6/").repeat(4500), ("token=eyJ-").repeat(10000), ('x password="a1b2c3d4e5 ').repeat(4000), "eyJa.".repeat(20000) + "eyJb", ("password=a1b2c3d4e5\\\"").repeat(4500)];
+  for (const s of cases) {
+    const t = Date.now();
+    redactSecrets(s, "tok");
+    assert.ok(Date.now() - t < 1000, `took ${Date.now() - t} ms on ${s.slice(0, 16)}`);
+  }
 });

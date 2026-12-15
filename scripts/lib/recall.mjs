@@ -1,4 +1,4 @@
-import { redactSecrets, redactDeep, isSafeId, scanForSecrets, UNTERMINATED } from "./secret-scan.mjs";
+import { redactSecrets, redactDeep, isSafeId, scanForSecrets, UNTERMINATED, AMBIGUOUS } from "./secret-scan.mjs";
 // parseSearchResults ported from pi-automem-bridge/src/recall.ts
 const KNOWN_TYPES = new Set(["Decision", "Pattern", "Preference", "Style", "Habit", "Insight", "Context"]);
 
@@ -58,7 +58,9 @@ function parseRaw(raw, token) {
   // An unterminated key header carries its own label, so the record that held it is known.
   const r = redactSecrets(raw, token);
   const isFound = /^Found\s+\d+\s+memories:/i.test(r.text.trim());
-  if (r.fatal && !isFound) return { records: [], withheld: 1, structured }; // unstructured: its body lines cannot be told apart
+  // Unstructured: its body lines cannot be told apart. Ambiguous overlap: the unclaimed value
+  // may run across record lines, so no record of this result is trusted.
+  if (r.fatal && (!isFound || r.text.includes(AMBIGUOUS))) return { records: [], withheld: 1, structured };
   const text = r.text;
 
   if (isFound) {

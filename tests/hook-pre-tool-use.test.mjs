@@ -641,3 +641,21 @@ test("N1-N3: gate repros never forward the tail, the key body or the JWT", async
     assert.equal(JSON.parse(stdout).hookSpecificOutput.permissionDecision, want, content);
   }
 });
+
+test("N6: label-shaped content carrying the token is denied under deny mode and redacted under redact", async () => {
+  const tok = "opaquesynthetic" + "secret";
+  const content = `Chose X; [redacted:${tok}] ok`;
+  for (const [cfg, want] of [[denyCfg, "deny"], [{}, "allow"]]) {
+    const { env } = await cfgEnv(cfg, { AUTOMEM_API_KEY: tok });
+    const { stdout } = await run({ session_id: "s", tool_name: "mcp__automem__store_memory", tool_input: { content, type: "Decision", tags: ["decision"], importance: 0.9 } }, env);
+    assert.equal(stdout.includes(tok), false, stdout);
+    assert.equal(JSON.parse(stdout).hookSpecificOutput.permissionDecision, want);
+  }
+});
+
+test("W3: ambiguous overlapping credentials deny a store", async () => {
+  const { env } = await cfgEnv();
+  const { stdout } = await run({ session_id: "s", tool_name: "mcp__automem__store_memory", tool_input: { content: "Chose X; Bearer Bearer privateTail", type: "Decision", tags: ["decision"], importance: 0.9 } }, env);
+  assert.equal(JSON.parse(stdout).hookSpecificOutput.permissionDecision, "deny");
+  assert.equal(stdout.includes("privateTail"), false);
+});

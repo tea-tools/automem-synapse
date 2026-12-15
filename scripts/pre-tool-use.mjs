@@ -89,9 +89,10 @@ function pick(obj, keys) {
     // Scan what can actually reach AutoMem: `updated`, plus the raw input whenever an ask
     // may forward it unchanged. Runs before dedupe, whose query leaves the machine.
     // The token known without spawning (env/config) counts as a secret on every path too.
-    const scan = (v) => [...scanPayload(v), ...(containsToken(v, config.server.token) ? [{ kind: "token" }] : [])];
+    // exemptLabels only for `updated` after our redaction ran; raw input is strict (N6).
+    const scan = (v, redacted = false) => [...scanPayload(v), ...(containsToken(v, config.server.token, { exemptLabels: redacted }) ? [{ kind: "token" }] : [])];
     const unsafeToForward = (updated, redactions) => {
-      const findings = [...scan(updated), ...(redactions?.count ? [] : scan(event.tool_input))];
+      const findings = [...scan(updated, redactions?.count > 0), ...(redactions?.count ? [] : scan(event.tool_input))];
       if (!findings.length) return false;
       log({ decision: "deny", reasons: [UNSAFE], findings: kindsOf(findings) });
       emit("deny", "Blocked by automem-synapse: " + UNSAFE);

@@ -51,7 +51,7 @@ export function evaluateWritePolicy(rawInput, config) {
     try { metadataText = "\n" + JSON.stringify(normalized.metadata); } catch { /* unserializable */ }
   }
   // scanPayload also sees key/value credentials ({ password: "…" }) the serialized scan misses.
-  const findings = [...scanForSecrets(normalized.content + "\n" + normalized.tags.join("\n") + metadataText), ...scanPayload(normalized.metadata ?? {}), ...tokenFinding(normalized, token)];
+  const findings = [...scanForSecrets(normalized.content + "\n" + normalized.tags.join("\n") + metadataText), ...scanPayload(normalized.metadata ?? {}), ...tokenFinding(normalized, token, redactions.count > 0)];
   const mode = wp.mode || "propose";
   const preferredMax = beh.preferredContentLength || 500;
   const hardMax = beh.maxContentLength || 2000;
@@ -99,7 +99,7 @@ export function evaluateEditPolicy(rawInput, config) {
   // update allow-path). null/undefined → "" (omitting content is valid for an edit).
   const contentStr = typeof input.content === "string" ? input.content
     : input.content == null ? "" : safeStringify(input.content);
-  const findings = [...scanForSecrets(contentStr + "\n" + tags.join("\n") + metadataText), ...scanPayload(input.metadata ?? {}), ...tokenFinding(input, token)];
+  const findings = [...scanForSecrets(contentStr + "\n" + tags.join("\n") + metadataText), ...scanPayload(input.metadata ?? {}), ...tokenFinding(input, token, redactions.count > 0)];
   if (findings.length > 0 || fatal) return done("block", [wp.secretAction === "deny" ? "secret/privacy scanner found blocked content" : UNSAFE], findings);
   // Same hard length cap the store path enforces — an edit must not be a back door around it.
   if (contentStr.length > (beh.maxContentLength || 2000)) {
@@ -110,8 +110,9 @@ export function evaluateEditPolicy(rawInput, config) {
   return done("allow", [], findings);
 }
 
-function tokenFinding(value, token) {
-  return containsToken(value, token) ? [{ kind: "token", match: "[redacted]" }] : [];
+// Generated labels are exempt only when our redaction ran; deny mode and raw input stay strict.
+function tokenFinding(value, token, redacted) {
+  return containsToken(value, token, { exemptLabels: redacted }) ? [{ kind: "token", match: "[redacted]" }] : [];
 }
 function isBlockedCategory(c, wp) {
   const s = new Set((wp.blockedCategories || []).map((x) => x.toLowerCase()));

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseSearchResults, formatMemoriesForContext, startupRecall, turnRecall } from "../scripts/lib/recall.mjs";
+import { parseSearchResults, parseRecall, formatMemoriesForContext, startupRecall, turnRecall } from "../scripts/lib/recall.mjs";
 
 const SAMPLE = `Found 2 memories:\n\n1. User prefers warm direct comms [user, pref] score=0.81\n   ID: aaa\n2. Use TDD always [process] score=0.77\n   ID: bbb`;
 
@@ -190,4 +190,10 @@ test("N5: Found-format trailing score/tag parsing stays linear and keeps its res
   assert.deepEqual([n.content, n.tags], ["k [redacted:jwt]", ["x [y"]]);
   const [o] = parseSearchResults("Found 1 memories:\n\n1. ends with [redacted:jwt]\n   ID: q");
   assert.deepEqual([o.content, o.tags], ["ends with [redacted:jwt]", []]);
+});
+
+test("W3: an ambiguous overlap withholds the whole Found result (its value may cross record lines)", () => {
+  const p = parseRecall('Found 2 memories:\n\n1. x password=sample123456/password="y [t] score=0.5\n   ID: bad\n2. privateTail" [t] score=0.5\n   ID: ok');
+  assert.deepEqual(p.memories, []);
+  assert.equal(p.withheld, 1);
 });

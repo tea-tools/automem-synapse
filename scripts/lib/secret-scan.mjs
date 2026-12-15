@@ -38,7 +38,7 @@ const SECRET_PATTERNS = [
   // Trade accepted: a short, all-lowercase, dictionary-word credential is no longer caught
   // HERE. The 11 shape-based rules above still catch every known token format regardless of
   // assignment syntax, and a test asserts that explicitly.
-  { kind: "secret-assignment", regex: new RegExp(`(?<![A-Za-z0-9]|[A-Za-z0-9][_.-])(?:[A-Za-z0-9]+[_.-])*${CRED_WORD}\\b['"]?\\s*[:=]\\s*['"]?${CRED_VALUE}`, "i") },
+  { kind: "secret-assignment", regex: new RegExp(`(?<![A-Za-z0-9]|[A-Za-z0-9][_.-])(?:[A-Za-z0-9]+[_.-])*${CRED_WORD}\\b(?:\\\\?['"])?\\s*[:=]\\s*(?:\\\\?['"])?${CRED_VALUE}`, "i") }, // optional \ before quotes: JSON-escaped text
   { kind: "connection-string", regex: /\b(?:postgres|mysql|mongodb|redis):\/\/[^\s]+/i },
 ];
 
@@ -99,7 +99,8 @@ const REDACT_PATTERNS = [
   ...SECRET_PATTERNS.slice(1).map((p) => (p.find ? p : { kind: p.kind, regex: new RegExp(p.regex.source, p.regex.flags + "g") })),
 ];
 export const UNTERMINATED = "private-key-unterminated";
-const ORDER = new Map([UNTERMINATED, ...REDACT_PATTERNS.map((p) => p.kind), "token"].map((k, i) => [k, i]));
+export const AMBIGUOUS = "ambiguous-overlap";
+const ORDER = new Map([UNTERMINATED, AMBIGUOUS, ...REDACT_PATTERNS.map((p) => p.kind), "token"].map((k, i) => [k, i]));
 
 // One forward pass over the ORIGINAL text's BEGIN/END markers (linear; a lazy BEGIN…END
 // regex restarted its body search at every header). A BEGIN while one is open, or one never
@@ -133,6 +134,17 @@ function pemBlocks(text) {
 // no tail is ever left. Unquoted runs to whitespace; a bearer token stops at whitespace or a
 // quote (it usually sits inside a quoted header value).
 const TAIL = { '"': /(?:[^"\\]|\\[\s\S])*/y, "'": /(?:[^'\\]|\\[\s\S])*/y, bare: /\S*/y, bearer: /[^\s'"]*/y };
+
+// Fail closed on ambiguity. A rule's global scan resumes after its previous match, so a match
+// of the SAME rule starting inside that match's prefix is never seen (e.g. "Bearer Bearer x",
+// where the inner Bearer's value would run past the outer span). These anchors mirror the
+// heads of the two tailed rules; an anchor strictly inside a merged span with no span of its
+// own rule starting there is unclaimed, so the result is fatal. PEM blocks and JWTs need no
+// anchor: both come from independent passes with no tail.
+const ANCHORS = [
+  [new RegExp(`(?<![A-Za-z0-9]|[A-Za-z0-9][_.-])(?:[A-Za-z0-9]+[_.-])*${CRED_WORD}\\b(?:\\\\?['"])?\\s*[:=]`, "gi"), "secret-assignment"],
+  [/\bBearer\s/gi, "bearer-token"],
+];
 
 // All spans are computed against the ORIGINAL text, then overlapping/adjacent spans are
 // merged and replaced once. Sequential replace would let one rule's label split another
@@ -171,12 +183,13 @@ export function redactSecrets(input, token) {
       if (!m[0]) { re.lastIndex++; continue; }
       let end = m.index + m[0].length;
       if (p.kind === "secret-assignment" || p.kind === "bearer-token") {
-        const q = p.kind === "secret-assignment" && /[:=]\s*(['"])/.exec(m[0]);
+        const q = p.kind === "secret-assignment" && /[:=]\s*\\?(['"])/.exec(m[0]);
         end = tailEnd(q ? q[1] : p.kind === "bearer-token" ? "bearer" : "bare", end);
       }
       spans.push({ start: m.index, end, kinds: [p.kind] });
     }
   }
+  const starts = new Set(spans.map((s) => s.kinds[0] + ":" + s.start));
   spans.sort((a, b) => a.start - b.start || b.end - a.end);
   const merged = [];
   for (const s of spans) {
@@ -185,6 +198,19 @@ export function redactSecrets(input, token) {
       last.end = Math.max(last.end, s.end);
       for (const k of s.kinds) if (!last.kinds.includes(k)) last.kinds.push(k);
     } else merged.push({ ...s, kinds: [...s.kinds] });
+  }
+  let ambiguous = false;
+  for (const [re, kind] of ANCHORS) {
+    re.lastIndex = 0;
+    let j = 0, m;
+    while ((m = re.exec(text))) {
+      while (j < merged.length && merged[j].end <= m.index) j++;
+      const s = merged[j];
+      if (s && s.start < m.index && !starts.has(kind + ":" + m.index)) {
+        ambiguous = true;
+        if (!s.kinds.includes(AMBIGUOUS)) s.kinds.push(AMBIGUOUS);
+      }
+    }
   }
   let out = "", pos = 0;
   const kinds = [];
@@ -195,7 +221,7 @@ export function redactSecrets(input, token) {
     pos = s.end;
   }
   out += text.slice(pos);
-  return { text: out, kinds, count: merged.length, fatal: pem.fatal ? UNTERMINATED : null };
+  return { text: out, kinds, count: merged.length, fatal: pem.fatal ? UNTERMINATED : ambiguous ? AMBIGUOUS : null };
 }
 
 // A credential split across an object key and its value, e.g. { "db_password": "S3cr3t..." }:
@@ -261,13 +287,16 @@ export function isSafeId(id, token) {
 
 // Exact resolved-token occurrences anywhere in a decoded payload: every key and value is
 // walked (a serialized substring test misses tokens JSON would escape, e.g. ones with ").
-// Our own [redacted:<kind>] labels are skipped (replaced by a space, so no text is joined):
-// a short token such as "tok" would otherwise match the label "[redacted:bearer-token]".
-const LABEL = /\[redacted:[a-z+-]+\]/g;
-export function containsToken(v, token) {
+// Strict by default: caller text is never trusted. Only where our own redaction ran
+// (exemptLabels) are labels built from the fixed kind list skipped (replaced by a space, so
+// no text is joined), because a short token such as "tok" would match "[redacted:bearer-token]".
+// A caller-written "[redacted:<token>]" is never a fixed-kind label, so it never hides the token.
+const KIND_ALT = [...ORDER.keys()].join("|");
+const LABEL = new RegExp(`\\[redacted:(?:${KIND_ALT})(?:\\+(?:${KIND_ALT}))*\\]`, "g");
+export function containsToken(v, token, opts = {}) {
   if (!token) return false;
-  if (typeof v === "string") return v.replace(LABEL, " ").includes(token);
-  if (Array.isArray(v)) return v.some((x) => containsToken(x, token));
-  if (v && typeof v === "object") return Object.entries(v).some(([k, x]) => k.includes(token) || containsToken(x, token));
+  if (typeof v === "string") return (opts.exemptLabels ? v.replace(LABEL, " ") : v).includes(token);
+  if (Array.isArray(v)) return v.some((x) => containsToken(x, token, opts));
+  if (v && typeof v === "object") return Object.entries(v).some(([k, x]) => k.includes(token) || containsToken(x, token, opts));
   return v != null && String(v).includes(token);
 }
