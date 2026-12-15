@@ -71,3 +71,27 @@ test("I4: /automem-recall strips the exact token from text and JSON results", as
     assert.match(out, /\[redacted:token\]/);
   }
 });
+
+// ---- fix wave 2 ----
+test("N1: /automem-recall token strip never hides an assignment tail or a key header", async () => {
+  const out = await cliWith("note password=opaque123456" + "privateTail end", "opaque123456");
+  assert.equal(out.includes("privateTail"), false, out);
+  const pem = await cliWith("-----BEGIN " + "PRIVATE KEY-----\nYWJj", "PRIVATE");
+  assert.match(pem, /withheld/);
+  assert.equal(pem.includes("YWJj"), false);
+});
+
+test("N4: /automem-recall withholds non-array JSON with an unsafe key", async () => {
+  const val = "sample" + "123456";
+  const out = await cliWith(JSON.stringify({ results: [{ [`password="${val}"`]: "x" }] }));
+  assert.equal(out.includes(val), false, out);
+  assert.match(out, /1 record withheld/);
+});
+
+test("N5: /automem-recall on adversarial Found text stays fast (100 KB)", async () => {
+  for (const body of ["[".repeat(100000), "a" + " ".repeat(100000) + "x"]) {
+    const t = Date.now();
+    await cliWith(`Found 1 memories:\n\n1. ${body} score=0.5\n   ID: m1`);
+    assert.ok(Date.now() - t < 2000, `took ${Date.now() - t} ms`); // includes node startup
+  }
+});

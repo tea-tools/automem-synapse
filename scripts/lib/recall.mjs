@@ -1,4 +1,4 @@
-import { redactSecrets, redactDeep, isSafeId, UNTERMINATED } from "./secret-scan.mjs";
+import { redactSecrets, redactDeep, isSafeId, scanForSecrets, UNTERMINATED } from "./secret-scan.mjs";
 // parseSearchResults ported from pi-automem-bridge/src/recall.ts
 const KNOWN_TYPES = new Set(["Decision", "Pattern", "Preference", "Style", "Habit", "Insight", "Context"]);
 
@@ -46,16 +46,17 @@ function parseRaw(raw, token) {
   if (structured) {
     // Any other JSON shape: decode and scrub every string, then treat the clean
     // re-serialization as plain text. Regexing the wire form would miss \"-escaped values.
+    // redactDeep keeps object keys, so an unsafe decoded key withholds the whole result.
     const acc = { kinds: [], count: 0, fatal: null, token };
+    if (hasUnsafeKey(parsed, token)) return { records: [], withheld: 1, structured };
     const clean = redactDeep(parsed, acc);
     if (acc.fatal) return { records: [], withheld: 1, structured };
     raw = typeof clean === "string" ? clean : JSON.stringify(clean);
   }
-  if (token) raw = raw.split(token).join("[redacted:token]");
 
   // Redact the whole text before any splitting: a multi-line secret must not be cut in two.
   // An unterminated key header carries its own label, so the record that held it is known.
-  const r = redactSecrets(raw);
+  const r = redactSecrets(raw, token);
   const isFound = /^Found\s+\d+\s+memories:/i.test(r.text.trim());
   if (r.fatal && !isFound) return { records: [], withheld: 1, structured }; // unstructured: its body lines cannot be told apart
   const text = r.text;
@@ -75,10 +76,10 @@ function parseRaw(raw, token) {
       const idMatch = raw.match(/(?:^|\n)ID:\s*([^\s]+)/i);
       const scoreMatch = raw.match(/\bscore=([0-9.]+)/i);
       const firstLine = raw.split("\n")[0] || raw;
-      const content = firstLine.replace(/^\d+\.\s*/, "").replace(/\s+score=[0-9.]+\s*$/i, "").trim();
-      const tagMatch = content.match(/\[(?!redacted:)([^\]]+)\]\s*$/);
-      const tags = tagMatch ? tagMatch[1].split(",").map((t) => t.trim()).filter(Boolean) : [];
-      let clean = tagMatch ? content.slice(0, tagMatch.index).trim() : content;
+      const content = stripScore(firstLine.replace(/^\d+\.\s*/, "")).trim();
+      const tagAt = trailingTagStart(content);
+      const tags = tagAt >= 0 ? content.slice(tagAt + 1, -1).split(",").map((t) => t.trim()).filter(Boolean) : [];
+      let clean = tagAt >= 0 ? content.slice(0, tagAt).trim() : content;
       const typePrefix = clean.match(/^\[([A-Za-z]+)\]\s*/);
       const detectedType = typePrefix && KNOWN_TYPES.has(typePrefix[1]) ? typePrefix[1] : "Context";
       if (typePrefix && KNOWN_TYPES.has(typePrefix[1])) clean = clean.slice(typePrefix[0].length);
@@ -92,6 +93,29 @@ function parseRaw(raw, token) {
     return { records: memories, withheld, structured };
   }
   return { records: text.split("\n").filter((l) => l.trim()).map((l) => ({ id: "", type: "Context", content: l.trim(), tags: [] })), withheld: 0, structured };
+}
+
+// Bounded scans in place of /\s+score=[0-9.]+\s*$/ and /\[(?!redacted:)([^\]]+)\]\s*$/,
+// which restarted at every space / "[" and rescanned the rest of the line (quadratic).
+function stripScore(line) {
+  const s = line.trimEnd();
+  const i = s.toLowerCase().lastIndexOf("score=");
+  return i > 0 && /\s/.test(s[i - 1]) && /^[0-9.]+$/.test(s.slice(i + 6)) ? s.slice(0, i).trimEnd() : line;
+}
+// Index of the "[" opening a trailing "[tags]" (content already trimmed), or -1: the leftmost
+// "[" after the last inner "]" that leaves a non-empty body and doesn't open "[redacted:".
+function trailingTagStart(content) {
+  if (!content.endsWith("]")) return -1;
+  const floor = content.lastIndexOf("]", content.length - 2);
+  for (let i = content.indexOf("[", floor + 1); i >= 0 && i < content.length - 2; i = content.indexOf("[", i + 1)) {
+    if (!content.startsWith("redacted:", i + 1)) return i;
+  }
+  return -1;
+}
+function hasUnsafeKey(v, token) {
+  if (Array.isArray(v)) return v.some((x) => hasUnsafeKey(x, token));
+  if (v && typeof v === "object") return Object.entries(v).some(([k, x]) => scanForSecrets(k).length > 0 || (token && k.includes(token)) || hasUnsafeKey(x, token));
+  return false;
 }
 
 function truncateToBytes(value, maxBytes) {

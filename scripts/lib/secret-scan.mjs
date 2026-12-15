@@ -16,7 +16,7 @@ const SECRET_PATTERNS = [
   { kind: "aws-access-key", regex: /\bAKIA[0-9A-Z]{16}\b/ },
   { kind: "google-api-key", regex: /\bAIza[0-9A-Za-z_-]{35}/ },
   { kind: "slack-token", regex: /\bxox[baprs]-[A-Za-z0-9-]{10,}/ },
-  { kind: "jwt", regex: /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/ },
+  { kind: "jwt", find: findJwt }, // same matches as /\beyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/, linear
   // Catch-all for credential formats the specific rules above don't know. It is the
   // only rule keyed on the *word* rather than the value's shape, so it is the only one
   // that can fire on ordinary prose — and this plugin stores memories ABOUT engineering,
@@ -42,10 +42,45 @@ const SECRET_PATTERNS = [
   { kind: "connection-string", regex: /\b(?:postgres|mysql|mongodb|redis):\/\/[^\s]+/i },
 ];
 
+// The JWT regex /\beyJ<seg>\.eyJ<seg>\.<seg>/ (seg = [A-Za-z0-9_-]+) restarts at every "eyJ"
+// after a "-" and rescans the run each time (quadratic on "eyJ-eyJ-…"). Every start inside one
+// run shares that run's end and suffix, so only the earliest \b-valid start per run needs
+// testing: one pass over runs, each looked at a bounded number of times.
+const RUN = /[A-Za-z0-9_-]+/g;
+function findJwt(text, from = 0) {
+  RUN.lastIndex = from;
+  let r;
+  while ((r = RUN.exec(text))) {
+    const run = r[0], runEnd = r.index + run.length;
+    // \b before "eyJ": at the run's start (preceded by a non-word char) or right after "-".
+    const off = run.startsWith("eyJ") ? 0 : run.indexOf("-eyJ") + 1;
+    if (off > 0 || run.startsWith("eyJ")) {
+      const start = r.index + off;
+      if (runEnd - start >= 4 && text.startsWith(".eyJ", runEnd)) {
+        RUN.lastIndex = runEnd + 1;
+        const r2 = RUN.exec(text);
+        if (r2 && r2.index === runEnd + 1 && r2[0].length >= 4) {
+          const end2 = r2.index + r2[0].length;
+          if (text[end2] === ".") {
+            RUN.lastIndex = end2 + 1;
+            const r3 = RUN.exec(text);
+            if (r3 && r3.index === end2 + 1) return { index: start, 0: text.slice(start, r3.index + r3[0].length) };
+          }
+        }
+      }
+    }
+    RUN.lastIndex = runEnd;
+  }
+  return null;
+}
+function firstMatch(p, text) {
+  return p.find ? p.find(text) : text.match(p.regex);
+}
+
 export function scanForSecrets(text) {
   const findings = [];
   for (const p of SECRET_PATTERNS) {
-    const m = String(text).match(p.regex);
+    const m = firstMatch(p, String(text));
     if (m && m[0]) findings.push({ kind: p.kind, match: redact(m[0]) });
   }
   return findings;
@@ -61,10 +96,10 @@ function redact(value) {
 const PEM_MARKER = /-----(BEGIN|END)\s+((?:RSA|EC|DSA|OPENSSH|ENCRYPTED)\s+)?PRIVATE\s+KEY-----/gi;
 const REDACT_PATTERNS = [
   { kind: "private-key" },
-  ...SECRET_PATTERNS.slice(1).map((p) => ({ kind: p.kind, regex: new RegExp(p.regex.source, p.regex.flags + "g") })),
+  ...SECRET_PATTERNS.slice(1).map((p) => (p.find ? p : { kind: p.kind, regex: new RegExp(p.regex.source, p.regex.flags + "g") })),
 ];
 export const UNTERMINATED = "private-key-unterminated";
-const ORDER = new Map([UNTERMINATED, ...REDACT_PATTERNS.map((p) => p.kind)].map((k, i) => [k, i]));
+const ORDER = new Map([UNTERMINATED, ...REDACT_PATTERNS.map((p) => p.kind), "token"].map((k, i) => [k, i]));
 
 // One forward pass over the ORIGINAL text's BEGIN/END markers (linear; a lazy BEGIN…END
 // regex restarted its body search at every header). A BEGIN while one is open, or one never
@@ -101,12 +136,33 @@ const TAIL = { '"': /(?:[^"\\]|\\[\s\S])*/y, "'": /(?:[^'\\]|\\[\s\S])*/y, bare:
 
 // All spans are computed against the ORIGINAL text, then overlapping/adjacent spans are
 // merged and replaced once. Sequential replace would let one rule's label split another
-// rule's match and leave credential fragments behind.
-export function redactSecrets(input) {
+// rule's match and leave credential fragments behind. `token` (the resolved bearer token,
+// when known) is one more detector over the same original text: replacing it first would
+// destroy other rules' evidence (a PEM header, an assignment's value).
+export function redactSecrets(input, token) {
   const text = String(input);
   const pem = pemBlocks(text);
   const spans = [...pem.spans];
+  if (token) for (let i = text.indexOf(token); i >= 0; i = text.indexOf(token, i + token.length)) spans.push({ start: i, end: i + token.length, kinds: ["token"] });
+  // Tail ends are memoized per tail kind. A later match whose tail starts inside a range
+  // already scanned shares its end (no boundary char lies in between, and a tail never
+  // starts mid-escape: it follows a value char, never a backslash), so each tail is scanned
+  // once while every match is still found and can extend coverage.
+  const memo = {};
+  const tailEnd = (kind, from) => {
+    const c = memo[kind];
+    if (c && from >= c.from && from <= c.to) return c.to;
+    const re = TAIL[kind];
+    re.lastIndex = from;
+    const to = from + re.exec(text)[0].length;
+    memo[kind] = { from, to };
+    return to;
+  };
   for (const p of REDACT_PATTERNS) {
+    if (p.find) {
+      for (let m = p.find(text, 0); m; m = p.find(text, m.index + m[0].length)) spans.push({ start: m.index, end: m.index + m[0].length, kinds: [p.kind] });
+      continue;
+    }
     if (!p.regex) continue;
     const re = p.regex;
     re.lastIndex = 0;
@@ -116,10 +172,7 @@ export function redactSecrets(input) {
       let end = m.index + m[0].length;
       if (p.kind === "secret-assignment" || p.kind === "bearer-token") {
         const q = p.kind === "secret-assignment" && /[:=]\s*(['"])/.exec(m[0]);
-        const tail = q ? TAIL[q[1]] : p.kind === "bearer-token" ? TAIL.bearer : TAIL.bare;
-        tail.lastIndex = end;
-        end += tail.exec(text)[0].length;
-        re.lastIndex = end; // resume past the covered tail: rescanning it is quadratic
+        end = tailEnd(q ? q[1] : p.kind === "bearer-token" ? "bearer" : "bare", end);
       }
       spans.push({ start: m.index, end, kinds: [p.kind] });
     }
@@ -179,14 +232,7 @@ export function scanPayload(value) {
 const addKind = (acc, k) => { if (!acc.kinds.includes(k)) acc.kinds.push(k); };
 export function redactDeep(v, acc) {
   if (typeof v === "string") {
-    let s = v;
-    if (acc.token && s.includes(acc.token)) {
-      const parts = s.split(acc.token);
-      acc.count += parts.length - 1;
-      addKind(acc, "token");
-      s = parts.join("[redacted:token]");
-    }
-    const r = redactSecrets(s);
+    const r = redactSecrets(v, acc.token);
     for (const k of r.kinds) addKind(acc, k);
     acc.count += r.count;
     acc.fatal ||= r.fatal;
@@ -213,9 +259,15 @@ export function isSafeId(id, token) {
   return typeof id === "string" && /^[A-Za-z0-9._:-]{1,128}$/.test(id) && scanForSecrets(id).length === 0 && !(token && id.includes(token));
 }
 
-// Exact resolved-token occurrences anywhere in a payload. JSON.stringify leaves token
-// characters ([A-Za-z0-9._~+/=-]) unescaped, so one substring test covers keys and values.
-export function containsToken(value, token) {
+// Exact resolved-token occurrences anywhere in a decoded payload: every key and value is
+// walked (a serialized substring test misses tokens JSON would escape, e.g. ones with ").
+// Our own [redacted:<kind>] labels are skipped (replaced by a space, so no text is joined):
+// a short token such as "tok" would otherwise match the label "[redacted:bearer-token]".
+const LABEL = /\[redacted:[a-z+-]+\]/g;
+export function containsToken(v, token) {
   if (!token) return false;
-  try { return (JSON.stringify(value) ?? "").includes(token); } catch { return String(value).includes(token); }
+  if (typeof v === "string") return v.replace(LABEL, " ").includes(token);
+  if (Array.isArray(v)) return v.some((x) => containsToken(x, token));
+  if (v && typeof v === "object") return Object.entries(v).some(([k, x]) => k.includes(token) || containsToken(x, token));
+  return v != null && String(v).includes(token);
 }

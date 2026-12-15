@@ -19,14 +19,16 @@ import { classifyError } from "./lib/error-class.mjs";
     // Recall output goes to the model's context via the slash command. JSON is decoded and
     // sanitized per record by the hooks' own path; plain text keeps its layout (IDs, scores),
     // with the exact token stripped and secrets redacted.
-    const p = parseRecall(text || "", tok.token);
-    if (p.structured) {
+    let structured = true;
+    try { JSON.parse(text); } catch { structured = false; } // plain text is never parsed as records
+    if (structured) {
+      const p = parseRecall(text, tok.token);
       const lines = p.memories.map((m, i) => `${i + 1}. [${m.type}] ${m.content}${m.tags.length ? " [" + m.tags.join(", ") + "]" : ""}${m.id ? "\n   ID: " + m.id : ""}`);
       if (p.withheld) lines.push(`(${p.withheld} record${p.withheld === 1 ? "" : "s"} withheld: unsafe to print)`);
       process.stdout.write(lines.length ? lines.join("\n") + "\n" : "No memories found.\n");
       return;
     }
-    const r = redactSecrets(tok.token ? (text || "").split(tok.token).join("[redacted:token]") : text || "");
+    const r = redactSecrets(text || "", tok.token); // token spans found alongside every other rule
     process.stdout.write(r.fatal ? "Recall output withheld: it contained an unterminated private key.\n" : r.text || "No memories found.\n");
   } catch (e) {
     // Error text can carry URL userinfo, a token or echoed content: print only its class.

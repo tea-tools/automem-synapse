@@ -160,3 +160,34 @@ test("I5: JSON with a null entry or a non-array shape is decoded, never regexed 
   const obj = parseSearchResults(JSON.stringify({ results: [{ content: `cfg password="${val}" end` }] }));
   assert.equal(JSON.stringify(obj).includes(val), false, JSON.stringify(obj));
 });
+
+// ---- fix wave 2 (N1, N4, N5) ----
+test("N1: recall token strip does not hide an assignment tail or a key header", () => {
+  const a = parseSearchResults("Found 1 memories:\n\n1. cfg password=opaque123456" + "privateTail [t] score=0.5\n   ID: m1", "opaque123456");
+  assert.equal(JSON.stringify(a).includes("privateTail"), false, JSON.stringify(a));
+  const j = parseSearchResults(JSON.stringify([{ id: "x", content: "-----BEGIN " + "PRIVATE KEY-----\nYWJj" }]), "PRIVATE");
+  assert.deepEqual(j, []);
+});
+
+test("N4: non-array JSON with an unsafe or token-bearing key is withheld", () => {
+  const val = "sample" + "123456";
+  assert.deepEqual(parseSearchResults(JSON.stringify({ results: [{ [`password="${val}"`]: "x" }] })), []);
+  const tok = 'opaque"' + "123456";
+  const out = parseSearchResults(JSON.stringify({ r: { [`k ${tok}`]: "v" } }), tok);
+  assert.deepEqual(out, []);
+});
+
+test("N5: Found-format trailing score/tag parsing stays linear and keeps its results (100 KB)", () => {
+  for (const body of ["[".repeat(100000), "a" + " ".repeat(100000) + "x"]) {
+    const t = Date.now();
+    parseSearchResults(`Found 1 memories:\n\n1. ${body} score=0.5\n   ID: m1`);
+    parseSearchResults(`Found 1 memories:\n\n1. ${body}\n   ID: m1`);
+    assert.ok(Date.now() - t < 1000, `took ${Date.now() - t} ms`);
+  }
+  const [m] = parseSearchResults("Found 1 memories:\n\n1. [Decision] use X [a, b] [c, d]   score=0.81\n   ID: q");
+  assert.deepEqual([m.type, m.content, m.tags, m.score], ["Decision", "use X [a, b]", ["c", "d"], 0.81]);
+  const [n] = parseSearchResults("Found 1 memories:\n\n1. k [redacted:jwt] [x [y] score=0.2\n   ID: q");
+  assert.deepEqual([n.content, n.tags], ["k [redacted:jwt]", ["x [y"]]);
+  const [o] = parseSearchResults("Found 1 memories:\n\n1. ends with [redacted:jwt]\n   ID: q");
+  assert.deepEqual([o.content, o.tags], ["ends with [redacted:jwt]", []]);
+});

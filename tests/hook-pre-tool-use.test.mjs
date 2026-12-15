@@ -624,3 +624,20 @@ test("M10: a dedupe skipped by token backoff logs the fixed reason, not 'other'"
   assert.equal("error" in line, false);
   assert.equal(existsSync(f.sentinel), false);
 });
+
+// ---- fix wave 2: N1-N3 through the gate (each was an `auto` allow that leaked) ----
+test("N1-N3: gate repros never forward the tail, the key body or the JWT", async () => {
+  const jwt = "eyJhbGciOiJIUzI1NiJ9." + "eyJzdWIiOiIxMjMifQ.abc123";
+  for (const [content, apiKey, leak, want] of [
+    ["Chose X; -----BEGIN " + "PRIVATE KEY-----\nYWJj", "PRIVATE", "YWJj", "deny"],
+    ["Chose X; password=opaque123456" + "privateTail ok", "opaque123456", "privateTail", "allow"],
+    ['Chose X; password=sample123456,password="second123456 privateTail" ok', undefined, "privateTail", "allow"],
+    ["Chose X; Bearer abc,Bearer privateTail ok", undefined, "privateTail", "allow"],
+    ["Chose X; flag -" + jwt + " ok", undefined, "abc123", "allow"],
+  ]) {
+    const { env } = await cfgEnv({}, apiKey ? { AUTOMEM_API_KEY: apiKey } : {});
+    const { stdout } = await run({ session_id: "s", tool_name: "mcp__automem__store_memory", tool_input: { content, type: "Decision", tags: ["decision"], importance: 0.9 } }, env);
+    assert.equal(stdout.includes(leak), false, `${content} -> ${stdout}`);
+    assert.equal(JSON.parse(stdout).hookSpecificOutput.permissionDecision, want, content);
+  }
+});

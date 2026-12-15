@@ -336,3 +336,58 @@ test("I6: dash-joined eyJ runs stay linear in the JWT rule (100 KB)", () => {
   assert.ok(Date.now() - t < 1000, `took ${Date.now() - t} ms`);
   assert.ok(hasSecrets("x eyJhbGciOiJIUzI1NiJ9." + "eyJzdWIiOiIxIn0.abc_DEF-123"), "a real JWT is still caught");
 });
+
+// ---- fix wave 2 (Codex re-review N1-N3) ----
+test("N1: token spans are computed on the original text and never hide another detector", () => {
+  const pem = redactSecrets("-----BEGIN " + "PRIVATE KEY-----\nYWJj", "PRIVATE");
+  assert.equal(pem.fatal, "private-key-unterminated");
+  const a = redactSecrets("password=opaque123456" + "privateTail done", "opaque123456");
+  assert.equal(a.text.includes("privateTail"), false, a.text);
+  assert.ok(a.text.endsWith(" done"), a.text);
+  assert.ok(a.kinds.includes("token") && a.kinds.includes("secret-assignment"), a.kinds.join());
+  assert.equal(redactSecrets("x tok y tok", "tok").text, "x [redacted:token] y [redacted:token]");
+});
+
+test("N2: a match starting inside an extended tail still extends coverage", () => {
+  for (const s of ['password=sample123456,password="second123456 privateTail" end', "Bearer abc,Bearer privateTail end"]) {
+    const r = redactSecrets(s);
+    assert.equal(r.text.includes("privateTail"), false, r.text);
+    assert.ok(r.text.endsWith(" end"), r.text);
+  }
+});
+
+test("N3: a JWT right after '-' is caught again", () => {
+  const jwt = "-eyJhbGciOiJIUzI1NiJ9." + "eyJzdWIiOiIxMjMifQ.abc123";
+  assert.ok(hasSecrets(jwt));
+  assert.equal(redactSecrets(jwt).text, "-[redacted:jwt]");
+  assert.ok(hasSecrets("a_b eyJhbGciOiJIUzI1NiJ9." + "eyJzdWIiOiIxMjMifQ.abc123"));
+  assert.equal(hasSecrets("x_eyJhbGciOiJIUzI1NiJ9." + "eyJzdWIiOiIxMjMifQ.abc123"), false, "\\b semantics: no start after a word char");
+  assert.ok(hasSecrets("eyJ-eyJa.eyJb." + "c"), "a later start in the same run");
+});
+
+test("N2/N3/N1: touched paths stay linear (100 KB each)", () => {
+  const cases = [
+    ("password=sample123456," + 'password="x').repeat(3500),
+    ("Bearer abc,").repeat(9000),
+    "eyJ-".repeat(25000),
+    ("eyJa.eyJb-").repeat(10000),
+    "eyJa." + "eyJ-".repeat(25000),
+    ("tok ").repeat(25000),
+  ];
+  for (const s of cases) {
+    const t = Date.now();
+    redactSecrets(s, "tok");
+    scanForSecrets(s);
+    assert.ok(Date.now() - t < 1000, `took ${Date.now() - t} ms on ${s.slice(0, 20)}`);
+  }
+});
+
+test("containsToken ignores redaction labels but walks decoded keys and values", async () => {
+  const { containsToken } = await import("../scripts/lib/secret-scan.mjs");
+  assert.equal(containsToken({ c: "x [redacted:bearer-token] y" }, "tok"), false);
+  assert.equal(containsToken({ c: "x tok y" }, "tok"), true);
+  assert.equal(containsToken({ ['k a"b']: 1 }, 'a"b'), true);
+  const t = Date.now();
+  containsToken({ c: "[redacted:x]".repeat(9000) }, "tok");
+  assert.ok(Date.now() - t < 1000);
+});
