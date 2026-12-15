@@ -507,3 +507,33 @@ test("JSON-style content in a store has its credential value redacted", async ()
   assert.equal(out.permissionDecision, "allow");
   assert.match(out.updatedInput.content, /\[redacted:secret-assignment\]/);
 });
+
+// ---- final fix wave ----
+const PEM_BODY = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC" + "QWERTYasdfgh1234567890zxcv";
+
+test("C1: Bearer eating an unterminated key header still denies, body never forwarded", async () => {
+  const qFile = join(await mkdtemp(join(tmpdir(), "amsyn-q-")), "q.txt");
+  const { env } = await cfgEnv({}, { AUTOMEM_SYNAPSE_TEST_CLIENT: recordClient, MOCK_QUERY_OUT: qFile });
+  const { stdout } = await run({ session_id: "s", tool_name: "mcp__automem__store_memory", tool_input: { content: "Chose X; Bearer -----BEGIN " + "PRIVATE KEY-----\n" + PEM_BODY, type: "Decision", tags: ["decision"], importance: 0.9 } }, env);
+  const out = JSON.parse(stdout).hookSpecificOutput;
+  assert.equal(out.permissionDecision, "deny");
+  assert.equal(stdout.includes("MIIEvQ"), false);
+  await assert.rejects(readFile(qFile, "utf8"), "dedupe query must never run");
+});
+
+test("C2: escaped quote inside a quoted password leaves no tail in updatedInput or the dedupe query", async () => {
+  const qFile = join(await mkdtemp(join(tmpdir(), "amsyn-q-")), "q.txt");
+  const { env } = await cfgEnv({}, { AUTOMEM_SYNAPSE_TEST_CLIENT: recordClient, MOCK_QUERY_OUT: qFile });
+  const content = 'Chose X; config {"password":"sample123456\\"privateTail"} ok';
+  const { stdout } = await run({ session_id: "s", tool_name: "mcp__automem__store_memory", tool_input: { content, type: "Decision", tags: ["decision"], importance: 0.9 } }, env);
+  assert.equal(stdout.includes("privateTail"), false, stdout);
+  assert.equal((await readFile(qFile, "utf8")).includes("privateTail"), false);
+  assert.equal(JSON.parse(stdout).hookSpecificOutput.permissionDecision, "allow");
+});
+
+test("C2: multiline quoted value leaves no second-line tail", async () => {
+  const { env } = await cfgEnv();
+  const content = 'Chose X; password="sample123456\nsecondLineTail" ok';
+  const { stdout } = await run({ session_id: "s", tool_name: "mcp__automem__store_memory", tool_input: { content, type: "Decision", tags: ["decision"], importance: 0.9 } }, env);
+  assert.equal(stdout.includes("secondLineTail"), false, stdout);
+});

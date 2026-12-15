@@ -58,32 +58,63 @@ function redact(value) {
 
 // Redaction (#6). Private keys are redacted as whole BEGIN…END blocks; every other rule
 // reuses its scan regex with the global flag. Order = label order inside a merged span.
-const PRIVATE_KEY_HEADER = SECRET_PATTERNS[0].regex;
+const PEM_MARKER = /-----(BEGIN|END)\s+((?:RSA|EC|DSA|OPENSSH|ENCRYPTED)\s+)?PRIVATE\s+KEY-----/gi;
 const REDACT_PATTERNS = [
-  { kind: "private-key", regex: /-----BEGIN\s+((?:RSA|EC|DSA|OPENSSH|ENCRYPTED)\s+)?PRIVATE\s+KEY-----[\s\S]*?-----END\s+\1PRIVATE\s+KEY-----/gi },
+  { kind: "private-key" },
   ...SECRET_PATTERNS.slice(1).map((p) => ({ kind: p.kind, regex: new RegExp(p.regex.source, p.regex.flags + "g") })),
 ];
 const ORDER = new Map(REDACT_PATTERNS.map((p, i) => [p.kind, i]));
+
+// One forward pass over the ORIGINAL text's BEGIN/END markers (linear; a lazy BEGIN…END
+// regex restarted its body search at every header). A BEGIN while one is open, or one never
+// closed by an END of its own type, is fatal: its body can't be bounded, so nothing that
+// contains it may be forwarded. Decided before span merging, so an overlapping rule (e.g. a
+// Bearer span eating the header) can't hide it.
+function pemBlocks(text) {
+  const spans = [];
+  let open = null, fatalAt = -1;
+  for (const m of text.matchAll(PEM_MARKER)) {
+    const type = (m[2] || "").replace(/\s+/g, " ").toUpperCase();
+    if (m[1].toUpperCase() === "BEGIN") {
+      if (open) { fatalAt = open.start; break; }
+      open = { start: m.index, type };
+    } else if (open && open.type === type) {
+      spans.push({ start: open.start, end: m.index + m[0].length, kinds: ["private-key"] });
+      open = null;
+    }
+  }
+  if (open && fatalAt < 0) fatalAt = open.start;
+  return { spans, fatalAt };
+}
+
+// Value tails: detection only needs a prefix, redaction needs the whole value (e.g.
+// "pw: abcd1234efgh#tail"). A quoted value runs to its closing quote, escape-aware (\" does
+// not end it) and across newlines; with no closing quote it runs to the end of the text, so
+// no tail is ever left. Unquoted runs to whitespace; a bearer token stops at whitespace or a
+// quote (it usually sits inside a quoted header value).
+const TAIL = { '"': /(?:[^"\\]|\\[\s\S])*/y, "'": /(?:[^'\\]|\\[\s\S])*/y, bare: /\S*/y, bearer: /[^\s'"]*/y };
 
 // All spans are computed against the ORIGINAL text, then overlapping/adjacent spans are
 // merged and replaced once. Sequential replace would let one rule's label split another
 // rule's match and leave credential fragments behind.
 export function redactSecrets(input) {
   const text = String(input);
-  const spans = [];
+  const pem = pemBlocks(text);
+  const spans = [...pem.spans];
   for (const p of REDACT_PATTERNS) {
-    for (const m of text.matchAll(p.regex)) {
-      if (!m[0]) continue;
+    if (!p.regex) continue;
+    const re = p.regex;
+    re.lastIndex = 0;
+    let m;
+    while ((m = re.exec(text))) {
+      if (!m[0]) { re.lastIndex++; continue; }
       let end = m.index + m[0].length;
-      // The detection regex stops at the first char outside its value charset; detection only
-      // needs a prefix, redaction needs the whole value (e.g. "pw: abcd1234efgh#tail").
-      // Extend to the closing quote if one opened, else to the next whitespace. A bearer
-      // token stops at whitespace or a quote (it usually sits inside a quoted header value).
       if (p.kind === "secret-assignment" || p.kind === "bearer-token") {
         const q = p.kind === "secret-assignment" && /[:=]\s*(['"])/.exec(m[0]);
-        const tail = q ? new RegExp(`[^${q[1]}\\n]*`, "y") : p.kind === "bearer-token" ? /[^\s'"]*/y : /\S*/y;
+        const tail = q ? TAIL[q[1]] : p.kind === "bearer-token" ? TAIL.bearer : TAIL.bare;
         tail.lastIndex = end;
         end += tail.exec(text)[0].length;
+        re.lastIndex = end; // resume past the covered tail: rescanning it is quadratic
       }
       spans.push({ start: m.index, end, kinds: [p.kind] });
     }
@@ -106,7 +137,7 @@ export function redactSecrets(input) {
     pos = s.end;
   }
   out += text.slice(pos);
-  return { text: out, kinds, count: merged.length, fatal: PRIVATE_KEY_HEADER.test(out) ? "private-key-unterminated" : null };
+  return { text: out, kinds, count: merged.length, fatal: pem.fatalAt >= 0 ? "private-key-unterminated" : null, fatalAt: pem.fatalAt };
 }
 
 // A credential split across an object key and its value, e.g. { "db_password": "S3cr3t..." }:

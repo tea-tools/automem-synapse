@@ -150,7 +150,7 @@ test("redacted output re-scans clean", () => {
 
 test("clean text is unchanged", () => {
   const s = "User prefers Vitest over Jest; never put password = anything in a file";
-  assert.deepEqual(redactSecrets(s), { text: s, kinds: [], count: 0, fatal: null });
+  assert.deepEqual(redactSecrets(s), { text: s, kinds: [], count: 0, fatal: null, fatalAt: -1 });
 });
 
 test("overlapping matches merge into one span (no credential fragment survives)", () => {
@@ -260,5 +260,70 @@ test("joined-identifier matching stays linear on long underscore runs", () => {
   const t = Date.now();
   redactSecrets("a_".repeat(50000));
   redactSecrets("ab-".repeat(30000) + "password: S3cr3tPass" + "2024");
+  assert.ok(Date.now() - t < 1000, `took ${Date.now() - t} ms`);
+});
+
+// ---- final fix wave ----
+const BODY = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC" + "QWERTYasdfgh1234567890zxcv";
+const HDR = "-----BEGIN " + "PRIVATE KEY-----";
+const FTR = "-----END " + "PRIVATE KEY-----";
+
+test("C1: an unterminated private key is fatal even when a bearer span eats its header", () => {
+  const r = redactSecrets("Bearer " + HDR + "\n" + BODY);
+  assert.equal(r.fatal, "private-key-unterminated");
+});
+
+test("C1: nested, repeated, mismatched and unmatched private-key headers are fatal", () => {
+  const enc = "-----BEGIN ENCRYPTED " + "PRIVATE KEY-----";
+  for (const s of [
+    HDR + "\n" + BODY,                                        // no footer
+    HDR + "\n" + HDR + "\n" + BODY + "\n" + FTR,               // nested
+    HDR + "\n" + BODY + "\n" + FTR + "\n" + HDR + "\n" + BODY, // second block unterminated
+    enc + "\n" + BODY + "\n" + FTR,                            // END of another type
+    "-----BEGIN DSA " + "PRIVATE KEY-----\n" + BODY,
+  ]) assert.equal(redactSecrets(s).fatal, "private-key-unterminated", s);
+  assert.equal(redactSecrets(HDR + "\n" + BODY + "\n" + FTR).fatal, null);
+  assert.equal(redactSecrets(FTR).fatal, null, "a lone END is not a key");
+});
+
+test("C2: an escaped quote does not end a quoted assignment value", () => {
+  const r = redactSecrets('{"password":"sample123456\\"privateTail"} after');
+  assert.equal(r.text.includes("privateTail"), false, r.text);
+  assert.ok(r.text.endsWith("} after") || r.text.endsWith('"} after'), r.text);
+});
+
+test("C2: a quoted value with no closing quote is redacted through the end, no tail", () => {
+  const r = redactSecrets('note password="sample123456 privateTail');
+  assert.equal(r.text.includes("privateTail"), false, r.text);
+});
+
+test("C2: a multiline quoted value is redacted through its closing quote", () => {
+  const r = redactSecrets('password="sample123456\nsecondLineTail" done');
+  assert.equal(r.text.includes("secondLineTail"), false, r.text);
+  assert.ok(r.text.includes("done"), r.text);
+});
+
+// 400 KB, not 100: at 100 KB the old quadratic paths still finished in ~150 ms.
+test("I6: repeated private-key headers without a footer stay linear (400 KB)", () => {
+  const s = (HDR + "\n").repeat(Math.ceil(400000 / (HDR.length + 1)));
+  const t = Date.now();
+  assert.equal(redactSecrets(s).fatal, "private-key-unterminated");
+  assert.ok(Date.now() - t < 1000, `took ${Date.now() - t} ms`);
+});
+
+test("I6: comma-joined unquoted assignments stay linear (400 KB)", () => {
+  const s = ("db_password=abcd123456" + "x,").repeat(17000);
+  const t = Date.now();
+  const r = redactSecrets(s);
+  assert.ok(Date.now() - t < 1000, `took ${Date.now() - t} ms`);
+  assert.equal(r.text.includes("abcd123456"), false);
+});
+
+test("I6: unclosed quotes and backslashes stay linear (400 KB)", () => {
+  const t = Date.now();
+  redactSecrets('password="abcd1234567\\'.repeat(18000));
+  redactSecrets(('password="abcd1234567' + "\\\\").repeat(18000));
+  redactSecrets('x password="abcd1234567 ' + "password=abcd1234567 ".repeat(18000));
+  redactSecrets("Bearer abc,".repeat(9000));
   assert.ok(Date.now() - t < 1000, `took ${Date.now() - t} ms`);
 });
