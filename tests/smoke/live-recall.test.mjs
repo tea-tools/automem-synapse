@@ -9,5 +9,6 @@ test("live: health + recall round-trip", { skip: !process.env.AUTOMEM_API_KEY },
   const h = await client.health();
   assert.equal(h.ok, true);
   const { text } = await client.recall("working style", { limit: 1 });
-  assert.match(text, /memor/i); // "Found N memories" or "No memories"
+  // Boolean + fixed message: a failing assertion must never print returned memory text.
+  assert.ok(/memor/i.test(text), "recall response did not mention memories"); // "Found N memories" or "No memories"
 });
