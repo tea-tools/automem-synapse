@@ -135,6 +135,7 @@ async function preToolUseMatcher() {
     matcherMismatch: matcherMismatch(matcher, config.mcpServerNames),
     writePolicyMode: config.writePolicy.mode,
     startupRecall: config.startupRecall.enabled,
+    subagentRecall: config.subagentRecall.enabled,
     turnRecall: config.turnRecall.enabled,
     lastHookResult: last,
     lastFailure,

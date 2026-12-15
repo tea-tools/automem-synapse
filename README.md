@@ -28,11 +28,12 @@ Claude Code can call AutoMem tools, but it won't reach for them unprompted. With
 
 ## How it works
 
-The plugin wires five Claude Code hooks:
+The plugin wires six Claude Code hooks:
 
 | Hook | What it does |
 |---|---|
 | `SessionStart` | Runs startup recall queries; injects results into the system prompt. |
+| `SubagentStart` | Runs recall for a subagent as it starts and injects the results into its context. See [Subagent recall](#subagent-recall). |
 | `UserPromptSubmit` | Runs per-turn recall before each prompt; injects relevant memories as additional context. |
 | `PreToolUse` | Intercepts `mcp__automem__store_memory`, `update_memory`, `delete_memory`, and `associate_memories`; runs the write gate; returns `allow`, `ask` (with reason), or `deny`. |
 | `PostToolUse` | Records that a gated write actually succeeded. Logs the outcome only — never the stored content. |
@@ -40,7 +41,7 @@ The plugin wires five Claude Code hooks:
 
 The gate's `allow` is a record of permission, not of persistence. The two `PostTool*` hooks close that loop so `/automem-status` can report writes that passed the gate and then failed — or that were never confirmed at all — instead of showing a clean log while memories silently fail to save.
 
-All five run as local `node` commands — no separate process to keep alive, no network calls except to your AutoMem instance. The two outcome hooks share the write gate's narrow matcher, so they fire only on AutoMem write calls, never on every tool use.
+All six run as local `node` commands — no separate process to keep alive, no network calls except to your AutoMem instance. The two outcome hooks share the write gate's narrow matcher, so they fire only on AutoMem write calls, never on every tool use.
 
 ---
 
@@ -69,7 +70,7 @@ claude plugin marketplace add ./
 claude plugin install automem-synapse@vaniteav-marketplace
 ```
 
-The plugin registers the five hooks and two commands automatically. Nothing recalls yet — it has no token to talk to your server.
+The plugin registers the six hooks and two commands automatically. Nothing recalls yet — it has no token to talk to your server.
 
 ---
 
@@ -134,6 +135,7 @@ Any key you omit falls back to its default. Two ready-to-edit starting points ar
 | `server.tokenCommand` | Argument list run (no shell) when the env var is empty; its stdout is the token. See [Desktop app (macOS)](#desktop-app-macos) |
 | `server.tokenCommandTimeoutMs` | Time limit for `tokenCommand` in ms (default `5000`) |
 | `startupRecall` | Queries, tags, byte budget, and timeout for session-start recall |
+| `subagentRecall` | Recall for subagents: `enabled` (`true`), `queries` (the three `startupRecall` queries), `tags` (`[]`), `tagMode` (`"any"`), `limit` (`3`), `maxBytes` (`2000`), `timeoutMs` (`7000`). See [Subagent recall](#subagent-recall) |
 | `turnRecall` | Per-prompt recall: limits, memory types, relation/entity expansion, timeout |
 | `projectDetection` | Map folder names to project tags for scoped recall |
 | `projectOverrides` | Per-project overrides for recall limits and filters |
@@ -143,6 +145,12 @@ Any key you omit falls back to its default. Two ready-to-edit starting points ar
 | `observability.logFile` | Path to the JSONL log of gate decisions **and** write outcomes (default: `~/.claude/automem-synapse.log`). `/automem-status` correlates the two over a bounded recent window; log lines written before write-outcome recording existed carry no correlation key and are reported separately rather than counted as failures |
 
 ---
+
+### Subagent recall
+
+A subagent starts with an empty context, so it does not see the memories recalled for the main session. The `SubagentStart` hook runs the `subagentRecall` queries and injects the results into the subagent. Claude Code gives this hook the agent's id and type but not its task, so it uses fixed queries (by default the same three as startup recall) rather than anything task-specific. The budget is smaller than for startup recall (`limit` 3, `maxBytes` 2000) because several subagents can start in one session. It cannot block a subagent from starting, and any failure leaves the subagent running without memories. It does not touch the main session's record of injected memories. Set `"subagentRecall": { "enabled": false }` to turn it off.
+
+All recall output (startup, per-turn, subagent and `/automem-recall`) is scrubbed with the write gate's secret scanner before it reaches the model. Secrets become `[redacted:<kind>]`, and a memory containing an unterminated private key is dropped.
 
 ## Commands
 

@@ -62,3 +62,12 @@ test("tool-event matchers fire for ANY mcp server name, not just 'automem' (no f
     assert.doesNotMatch("Edit", re, ev);
   }
 });
+
+test("SubagentStart is wired: no matcher, subagent-start.mjs, timeout 10", async () => {
+  const h = JSON.parse(await readFile(new URL("../hooks/hooks.json", import.meta.url)));
+  const e = h.hooks.SubagentStart;
+  assert.equal(e.length, 1);
+  assert.equal(e[0].matcher, undefined);
+  assert.equal(e[0].hooks[0].command, 'node "${CLAUDE_PLUGIN_ROOT}/scripts/subagent-start.mjs"');
+  assert.equal(e[0].hooks[0].timeout, 10);
+});

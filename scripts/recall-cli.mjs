@@ -1,5 +1,6 @@
 import { loadConfig } from "./lib/config.mjs";
 import { getClientFactory } from "./lib/runtime.mjs";
+import { redactSecrets } from "./lib/secret-scan.mjs";
 import { resolveToken, hookDeadline, redact } from "./lib/token.mjs";
 
 (async () => {
@@ -14,6 +15,8 @@ import { resolveToken, hookDeadline, redact } from "./lib/token.mjs";
     const createClient = await getClientFactory();
     const client = createClient({ url: config.server.url, token: tok.token, timeoutMs: config.startupRecall.timeoutMs });
     const { text } = await client.recall(query, { limit: config.turnRecall.limit });
-    process.stdout.write(text || "No memories found.\n");
+    // Raw recall text goes to the model's context via the slash command: redact it first.
+    const r = redactSecrets(text || "");
+    process.stdout.write(r.fatal ? "Recall output withheld: it contained an unterminated private key.\n" : r.text || "No memories found.\n");
   } catch (e) { process.stdout.write("Recall failed: " + redact(String(e), tok.token) + "\n"); }
 })();

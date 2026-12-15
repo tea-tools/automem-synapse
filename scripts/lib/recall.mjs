@@ -1,22 +1,43 @@
+import { redactSecrets } from "./secret-scan.mjs";
 // parseSearchResults ported from pi-automem-bridge/src/recall.ts
 const KNOWN_TYPES = new Set(["Decision", "Pattern", "Preference", "Style", "Habit", "Insight", "Context"]);
 
-export function parseSearchResults(text) {
-  if (!text || !text.trim()) return [];
+// Recall text is injected into the model's context, so secrets that reached the store by
+// another route are redacted on the way out. A memory with an unterminated private key
+// (`fatal`) cannot be cleaned reliably, so it is dropped whole.
+function sanitizeMemory(mem) {
+  let fatal = false;
+  const clean = (v) => { const r = redactSecrets(v); if (r.fatal) fatal = true; return r.text; };
+  const out = { ...mem, type: clean(mem.type), content: clean(mem.content), tags: mem.tags.map(clean) };
+  return fatal ? null : out;
+}
+
+export function parseSearchResults(raw) {
+  return parseRaw(raw).map(sanitizeMemory).filter(Boolean);
+}
+
+function parseRaw(raw) {
+  if (!raw || !raw.trim()) return [];
   try {
-    const parsed = JSON.parse(text);
+    const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) {
       return parsed.map((it) => ({
         id: it.id || it.memory_id || "",
-        type: it.type || it.memory_type || "Context",
-        content: it.content || it.text || "",
-        tags: Array.isArray(it.tags) ? it.tags : [],
+        type: String(it.type || it.memory_type || "Context"),
+        content: String(it.content || it.text || ""),
+        tags: Array.isArray(it.tags) ? it.tags.map(String) : [],
         score: it.score ?? it.similarity ?? undefined,
       }));
     }
   } catch { /* not JSON */ }
 
-  if (/^Found\s+\d+\s+memories:/i.test(text.trim())) {
+  // Redact the whole text before any splitting: a multi-line secret must not be cut in two.
+  const r = redactSecrets(raw);
+  const isFound = /^Found\s+\d+\s+memories:/i.test(r.text.trim());
+  if (r.fatal && !isFound) return []; // unterminated key in unstructured text: its body lines cannot be told apart
+  const text = r.text;
+
+  if (isFound) {
     const memories = [];
     const lines = text.split("\n");
     let current = [];
@@ -28,7 +49,7 @@ export function parseSearchResults(text) {
       const scoreMatch = raw.match(/\bscore=([0-9.]+)/i);
       const firstLine = raw.split("\n")[0] || raw;
       const content = firstLine.replace(/^\d+\.\s*/, "").replace(/\s+score=[0-9.]+\s*$/i, "").trim();
-      const tagMatch = content.match(/\[([^\]]+)\]\s*$/);
+      const tagMatch = content.match(/\[(?!redacted:)([^\]]+)\]\s*$/);
       const tags = tagMatch ? tagMatch[1].split(",").map((t) => t.trim()).filter(Boolean) : [];
       let clean = tagMatch ? content.slice(0, tagMatch.index).trim() : content;
       const typePrefix = clean.match(/^\[([A-Za-z]+)\]\s*/);
@@ -81,8 +102,8 @@ function dedupe(memories, all, seen) {
 }
 
 // client: { recall(query, opts) => Promise<{ text }> }
-export async function startupRecall(client, config) {
-  const sc = config.startupRecall;
+export async function startupRecall(client, config, section = config.startupRecall) {
+  const sc = section;
   if (!sc?.enabled) return { text: "", count: 0, truncated: false, ids: [] };
   const all = [], seen = new Set();
   // Independent queries run concurrently; results are deduped in original query order
