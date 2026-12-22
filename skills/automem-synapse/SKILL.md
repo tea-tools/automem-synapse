@@ -5,7 +5,7 @@ description: How to use automem-synapse — automatic AutoMem recall and the fai
 
 # automem-synapse
 
-This plugin recalls AutoMem memories automatically (session start + per turn) and gates every memory write.
+This plugin recalls AutoMem memories automatically (session start, every turn, and each subagent) and checks memory writes made through the server names in `mcpServerName`.
 
 ## Storing a memory
 Just call `mcp__automem__store_memory` as normal. The PreToolUse gate will:

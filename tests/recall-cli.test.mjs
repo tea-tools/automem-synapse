@@ -12,7 +12,7 @@ const secretClient = new URL("./fixtures/mock-client-secret.mjs", import.meta.ur
 test("/automem-recall redacts secrets in recall text before printing", async () => {
   const dir = await mkdtemp(join(tmpdir(), "amsyn-cli-"));
   const config = join(dir, "c.json");
-  await writeFile(config, JSON.stringify({ observability: { logFile: join(dir, "l") } }));
+  await writeFile(config, JSON.stringify({ server: { url: "https://memory.example/mcp" }, observability: { logFile: join(dir, "l") } }));
   const env = { ...process.env, AUTOMEM_CONFIG_PATH: config, AUTOMEM_SYNAPSE_TEST_CLIENT: secretClient, AUTOMEM_API_KEY: "tok" };
   const out = await new Promise((res, rej) => execFile(process.execPath, [cli, "anything"], { env }, (e, so) => (e ? rej(e) : res(so))));
   assert.match(out, /\[redacted:/);
@@ -22,7 +22,7 @@ test("/automem-recall redacts secrets in recall text before printing", async () 
 test("/automem-recall prints only an error class, never error text", async () => {
   const dir = await mkdtemp(join(tmpdir(), "amsyn-cli-"));
   const config = join(dir, "c.json");
-  await writeFile(config, JSON.stringify({ observability: { logFile: join(dir, "l") } }));
+  await writeFile(config, JSON.stringify({ server: { url: "https://memory.example/mcp" }, observability: { logFile: join(dir, "l") } }));
   const pw = "hunter2Pass" + "word99", key = "sk-ant-" + "B".repeat(30);
   const env = { ...process.env, AUTOMEM_CONFIG_PATH: config, AUTOMEM_API_KEY: "tok",
     AUTOMEM_SYNAPSE_TEST_CLIENT: new URL("./fixtures/mock-client-throws.mjs", import.meta.url).href,
@@ -37,7 +37,7 @@ const textClient = new URL("./fixtures/mock-client-text.mjs", import.meta.url).h
 async function cliWith(text, token = "tok") {
   const dir = await mkdtemp(join(tmpdir(), "amsyn-cli-"));
   const config = join(dir, "c.json");
-  await writeFile(config, JSON.stringify({ observability: { logFile: join(dir, "l") } }));
+  await writeFile(config, JSON.stringify({ server: { url: "https://memory.example/mcp" }, observability: { logFile: join(dir, "l") } }));
   const env = { ...process.env, AUTOMEM_CONFIG_PATH: config, AUTOMEM_SYNAPSE_TEST_CLIENT: textClient, AUTOMEM_API_KEY: token, MOCK_RECALL_TEXT: text };
   return new Promise((res, rej) => execFile(process.execPath, [cli, "anything"], { env }, (e, so) => (e ? rej(e) : res(so))));
 }
@@ -100,4 +100,11 @@ test("W3: /automem-recall withholds plain text with ambiguous overlapping creden
   const out = await cliWith("note Bearer Bearer privateTail");
   assert.equal(out.includes("privateTail"), false, out);
   assert.match(out, /withheld/);
+});
+
+test("recall-cli without server.url says what to set and makes no request", async () => {
+  const env = { ...process.env, AUTOMEM_CONFIG_PATH: "C:/nonexistent/automem-synapse.json", AUTOMEM_API_KEY: "tok" };
+  delete env.AUTOMEM_SYNAPSE_TEST_CLIENT;
+  const stdout = await new Promise((res, rej) => execFile(process.execPath, [cli, "x"], { env }, (e, so) => (e ? rej(e) : res(so))));
+  assert.equal(stdout, "Recall is off: set server.url in ~/.claude/automem-synapse.json\n");
 });

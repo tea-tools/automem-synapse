@@ -6,7 +6,7 @@ import { validCommand } from "./token.mjs";
 // shortcut: tokenCommandBackoffMs 300000 (5 min) is a judgement call between hook stalls and recovery delay; tune if real failures show a better period.
 export const DEFAULTS = {
   mcpServerName: "automem",
-  server: { url: "https://mcp-automem-production-650a.up.railway.app/mcp", tokenEnv: "AUTOMEM_API_KEY", token: "", tokenCommandBackoffMs: 300000 },
+  server: { url: "", tokenEnv: "AUTOMEM_API_KEY", token: "", tokenCommandBackoffMs: 300000 },
   startupRecall: { enabled: true, queries: ["user preferences working style", "current environment", "active projects and recent decisions"], tags: [], tagMode: "any", limit: 5, maxBytes: 4000, timeoutMs: 12000 },
   subagentRecall: { enabled: true, queries: ["user preferences working style", "current environment", "active projects and recent decisions"], tags: [], tagMode: "any", limit: 3, maxBytes: 2000, timeoutMs: 7000 },
   turnRecall: { enabled: true, limit: 5, maxBytes: 3000, timeoutMs: 7000, contextTypes: [], expandRelations: false, expandEntities: false },
@@ -77,6 +77,7 @@ export function loadConfig(path = defaultConfigPath()) {
   cfg.server.tokenBackoffFile = typeof logFile === "string" && logFile ? logFile + ".token-backoff.json" : undefined;
   // Field names only, never values: they may be secrets or paths.
   const w = configInvalid ? ["config: unreadable or invalid JSON"] : []; // fixed text: no path, no content
+  if (!cfg.server.url && !configInvalid) w.push("server.url: not set; recall and the duplicate check are off");
   if (user.mcpServerName !== undefined && dropped) w.push(`mcpServerName: ignored ${dropped} invalid ${dropped === 1 ? "entry" : "entries"}`);
   if (Object.hasOwn(cfg.server, "tokenCommand")) {
     if (!validCommand(cfg.server.tokenCommand)) w.push("server.tokenCommand: must be a non-empty array of non-empty strings; token command will not run");

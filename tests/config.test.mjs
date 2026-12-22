@@ -110,12 +110,12 @@ test("unknown secretAction warns", async () => {
   assert.ok(!JSON.stringify(w).includes("dney"));
 });
 test("valid config has no warnings", async () => {
-  assert.deepEqual(await warningsFor({ mcpServerName: ["a"], server: { tokenCommand: ["x"], tokenCommandTimeoutMs: 2000 }, writePolicy: { secretAction: "deny" } }), []);
-  assert.deepEqual(await warningsFor({}), []);
+  assert.deepEqual(await warningsFor({ mcpServerName: ["a"], server: { url: "https://memory.example/mcp", tokenCommand: ["x"], tokenCommandTimeoutMs: 2000 }, writePolicy: { secretAction: "deny" } }), []);
+  assert.deepEqual(await warningsFor({ server: { url: "https://memory.example/mcp" } }), []);
 });
 test("whitespace-only name is dropped with a warning; null timeout does not warn", async () => {
   assert.ok((await warningsFor({ mcpServerName: ["  ", "mem"] })).includes("mcpServerName: ignored 1 invalid entry"));
-  assert.deepEqual(await warningsFor({ server: { tokenCommand: ["x"], tokenCommandTimeoutMs: null } }), []);
+  assert.deepEqual(await warningsFor({ server: { url: "https://memory.example/mcp", tokenCommand: ["x"], tokenCommandTimeoutMs: null } }), []);
 });
 
 test("backoff defaults and the derived marker path", async () => {
@@ -143,5 +143,18 @@ test("I7: unreadable or invalid JSON config is flagged with a fixed warning; mis
   assert.equal(asDir.configInvalid, true);
   const missing = loadConfig(join(dir, "nope.json"));
   assert.equal(missing.configInvalid, false);
-  assert.deepEqual(missing.configWarnings, []);
+  assert.deepEqual(missing.configWarnings, ["server.url: not set; recall and the duplicate check are off"]);
+});
+
+// The plugin must never ship an address of its own: prompts, memory text and tokens would go
+// to that server for anyone who hasn't set server.url.
+test("no built-in server address: server.url is empty and a warning says so until it is set", async () => {
+  const missing = loadConfig("C:/nonexistent/automem-synapse.json");
+  assert.equal(missing.server.url, "");
+  assert.deepEqual(missing.configWarnings, ["server.url: not set; recall and the duplicate check are off"]);
+  const p = join(await mkdtemp(join(tmpdir(), "amsyn-")), "c.json");
+  await writeFile(p, JSON.stringify({ server: { url: "https://memory.example/mcp" } }));
+  const set = loadConfig(p);
+  assert.equal(set.server.url, "https://memory.example/mcp");
+  assert.deepEqual(set.configWarnings, []);
 });

@@ -243,10 +243,10 @@ test("status does not run tokenCommand when the env token is set", async () => {
 test("status shows configWarnings", async () => {
   const dir = await mkdtemp(join(tmpdir(), "amsyn-status-"));
   const p = join(dir, "automem-synapse.json");
-  await writeFile(p, JSON.stringify({ mcpServerName: ["ok", ""], observability: { logFile: join(dir, "l.log") } }));
+  await writeFile(p, JSON.stringify({ server: { url: "https://memory.example/mcp" }, mcpServerName: ["ok", ""], observability: { logFile: join(dir, "l.log") } }));
   const j = await runStatus(p);
   assert.deepEqual(j.configWarnings, ["mcpServerName: ignored 1 invalid entry"]);
-  assert.deepEqual((await statusExact({ ...envNoConfig(), AUTOMEM_SYNAPSE_TEST_CLIENT: mockClient, AUTOMEM_API_KEY: "tok" })).configWarnings, []);
+  assert.deepEqual((await statusExact({ ...envNoConfig(), AUTOMEM_SYNAPSE_TEST_CLIENT: mockClient, AUTOMEM_API_KEY: "tok" })).configWarnings, ["server.url: not set; recall and the duplicate check are off"]);
 });
 
 test("mismatch path end to end", async () => {

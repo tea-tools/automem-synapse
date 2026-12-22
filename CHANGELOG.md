@@ -9,12 +9,19 @@
 - `/automem-status` reports whether allowed writes were actually saved.
 
 **Before you upgrade**
+- **Set `server.url` in `~/.claude/automem-synapse.json`.** The built-in server address is gone. Without your own address, recall and the duplicate check are off, and `/automem-status` says so.
 - Secrets are now redacted by default. To block the whole write instead, set `"writePolicy": { "secretAction": "deny" }`.
 - Subagent recall is on by default. To turn it off, set `"subagentRecall": { "enabled": false }`.
 - A config file that can't be read or parsed now blocks memory writes, including those of other MCP servers whose tools have the same names. Recall keeps running on defaults.
 - In `/automem-status` output, `mcpServerName` is now `mcpServerNames` (an array).
 - `delete_memory` is no longer auto-approved; Claude Code's normal permission prompt decides.
 - The repository moved to `tea-tools/automem-synapse`. Old links redirect.
+
+### Server address and docs (2026-12-22)
+- **No built-in server address.** `server.url` used to default to a fixed address, so an install without one sent its requests there: prompts and the token for recall, and memory text for the duplicate check. The default is now empty, `configWarnings` reports it, and `/automem-recall` says what to set.
+- The README is rewritten around setup, with Windows steps, requirements and a way to check it works. The detailed rules moved to `docs/REFERENCE.md`.
+- `examples/config.desktop-app.json` now includes `server.url`.
+- The live write-check test runs only when `AUTOMEM_SMOKE_URL` is set.
 
 ### Desktop app, redaction and subagents (2026-12-14)
 - **A `tokenCommand` token is caught in stores.** The gate used to recognise the AutoMem token in a write only when it came from the env var or config. With dedupe on (the default), `store_memory` now resolves the token before scanning, so a pasted token is redacted (or denied under `secretAction: "deny"`) when it comes from `server.tokenCommand` too. The command still runs once per store. `update_memory`, `delete_memory` and `associate_memories` never run the command, so there only an env-var or config token is recognised.
@@ -29,7 +36,7 @@
   - *A broken config fails the gate closed.* A config file that exists but can't be read, isn't valid JSON or isn't an object now gives the fixed `configWarnings` entry `config: unreadable or invalid JSON`, and `PreToolUse` denies every `mcp__*__` tool ending in a write suffix (`store_memory`, `update_memory`, `delete_memory`, `associate_memories`). It used to fall back to defaults, which let a desktop `mcp__<uuid>__store_memory` through ungated. A missing config still means defaults. Recall hooks are unchanged.
   - *Status shows only the server origin.* `serverUrl` is `scheme://host[:port]`, without userinfo, path, query or fragment, or `<invalid url>`.
   - *Dedupe logs the token reason.* A dedupe skipped because no token could be resolved logs `{dedupe: "degraded", token: "command-failed", reason}` (e.g. `backoff`) instead of `error: "other"`.
-  - *Smoke tests.* `live-gate-dedupe` runs on its own temp config (endpoint from the new `AUTOMEM_SMOKE_URL`, default the built-in URL; temp log; env-only auth; no `tokenCommand`), never the user's. `live-recall` fails with a fixed message that can't print memory text.
+  - *Smoke tests.* `live-gate-dedupe` runs on its own temp config (endpoint from the new `AUTOMEM_SMOKE_URL`; temp log; env-only auth; no `tokenCommand`), never the user's. `live-recall` fails with a fixed message that can't print memory text.
   - *Docs.* The README documents each write tool's path, the dedupe degrade-open rule, combined labels such as `[redacted:bearer-token+secret-assignment]`, and that `/automem-status` with an env-var token neither runs the command nor clears a backoff marker. The nonexistent `behavior` display mode is gone from the config reference, and `secretAction: "deny"` is described as stricter than the old gate rather than "as before".
 - **Token-command backoff (#20).** New setting `server.tokenCommandBackoffMs`, default `300000` (5 minutes); `0` disables. After a `tokenCommand` failure (`timeout`, `exit`, `empty`, `malformed` or `not-found`, after the command actually ran), hooks skip the command until the backoff passes and log reason `backoff`, so a broken or slow credential command no longer runs, and stalls, on every hook. The backoff lives in a marker file next to the log, `<observability.logFile>.token-backoff.json`, holding only `until` (ms epoch) and `reason`; an unreadable or malformed marker is ignored. An env-var token is never blocked. `/automem-status` always retries the command and reports the real `tokenError`; a success anywhere deletes the marker.
 - **Logged errors are fixed classes (#17).** Error text can echo memory content or a token of any length, so it is no longer logged. `PostToolUseFailure` records, the gate's `dedupe: "degraded"` line, and the gate's fail-closed log line and deny reason now carry one of `timeout`, `http-<status>`, `network`, `other`, or `gate-error` (a local failure in the gate). This replaces the 200-character cap and the scanner-kind replacement. `/automem-status` applies the same classes to `lastHookResult` and `lastFailure`, so lines logged before this change are not printed verbatim.

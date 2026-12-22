@@ -9,6 +9,7 @@ import { classifyError } from "./lib/error-class.mjs";
   const query = process.argv.slice(2).join(" ").trim();
   if (!query) { process.stdout.write("Usage: recall-cli <query>\n"); return; }
   const config = loadConfig();
+  if (!config.server.url) { process.stdout.write("Recall is off: set server.url in ~/.claude/automem-synapse.json\n"); return; }
   try {
     // shortcut: no host timeout applies to the CLI; mirrors status.mjs's 10 s budget.
     const tok = await resolveToken(config.server, hookDeadline(10));

@@ -1,6 +1,7 @@
 {
   "name": "vaniteav-marketplace",
   "owner": { "name": "vaniteav" },
+  "metadata": { "description": "AutoMem memory for Claude Code." },
   "plugins": [
     { "name": "automem-synapse", "source": "./", "description": "Recalls your AutoMem memories automatically in Claude Code, and redacts secrets before new ones are saved." }
   ]
