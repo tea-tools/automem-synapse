@@ -11,7 +11,7 @@
 [![GitHub release](https://img.shields.io/github/v/release/tea-tools/automem-synapse)](https://github.com/tea-tools/automem-synapse/releases)
 [![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-A Claude Code plugin that fires AutoMem recall automatically — at session start and before every turn — and guards every memory write behind a fail-closed secret-scanning, policy-gated pipeline.
+A Claude Code plugin that recalls your AutoMem memories automatically: when a session starts, before every turn, and for each subagent. It also checks every memory before it's saved, and redacts the secrets it finds. Works in the terminal and in the Claude desktop app on macOS.
 
 ---
 
@@ -22,6 +22,7 @@ Claude Code can call AutoMem tools, but it won't reach for them unprompted. With
 - **Startup recall** — your working style, environment, and active projects are injected into the system prompt before the first message.
 - **Per-turn recall** — relevant memories are silently surfaced before each prompt, so the model stays oriented without being told to look.
 - **Subagent recall** — subagents start with an empty context, so they get a small recall of their own.
+- **Desktop app support** — the token can come from 1Password or the macOS Keychain, because the desktop app doesn't pass your shell's environment variables to plugins. See [Desktop app (macOS)](#desktop-app-macos).
 - **Fail-closed write gate** — every `store_memory` passes through redact → normalize → secret-scan → policy → dedupe before it reaches AutoMem; `update_memory`, `delete_memory` and `associate_memories` get the lighter checks described in [Write policy](#write-policy). Secrets are redacted before the memory is stored (and you are told which kinds); duplicates are flagged; sensitive categories require confirmation.
 - **Correction provenance** — the usage skill guides Claude to link superseded memories with `associate_memories(EVOLVED_INTO)` rather than silently overwriting.
 
