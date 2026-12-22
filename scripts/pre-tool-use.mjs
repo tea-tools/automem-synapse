@@ -88,7 +88,7 @@ function pick(obj, keys) {
     };
     // Scan what can actually reach AutoMem: `updated`, plus the raw input whenever an ask
     // may forward it unchanged. Runs before dedupe, whose query leaves the machine.
-    // The token known without spawning (env/config) counts as a secret on every path too.
+    // A known token (env/config, or tokenCommand's once a store has resolved it) counts as a secret too.
     // exemptLabels only for `updated` after our redaction ran; raw input is strict (N6).
     const scan = (v, redacted = false) => [...scanPayload(v), ...(containsToken(v, config.server.token, { exemptLabels: redacted }) ? [{ kind: "token" }] : [])];
     const unsafeToForward = (updated, redactions) => {
@@ -153,6 +153,10 @@ function pick(obj, keys) {
 
     // store_memory: full pipeline
     const candidate = toCandidate(event.tool_input || {});
+    // Resolve dedupe's token before the scan, so a tokenCommand token counts as a secret too.
+    // On failure the token is unknown: the scan can't look for it and dedupe degrades below.
+    const tok = config.writePolicy.dedupeBeforeWrite && candidate.content ? await resolveToken(config.server, deadline) : null;
+    if (tok?.token) config.server.token = tok.token;
     const decision = evaluateWritePolicy(candidate, config);
 
     if (decision.action === "block") {
@@ -175,9 +179,8 @@ function pick(obj, keys) {
     if (unsafeToForward(updated, red)) return process.exit(0);
 
     // dedupe (network; degrade gracefully on failure)
-    if (config.writePolicy.dedupeBeforeWrite && candidate.content) {
+    if (tok) {
       try {
-        const tok = await resolveToken(config.server, deadline);
         // A token failure has a fixed reason code (e.g. "backoff"); log it as such, like the recall hooks do.
         if (tok.error) throw Object.assign(new Error("token"), { tokenReason: tok.error });
         // source "none": no token configured — dedupe runs anonymously, exactly as before.

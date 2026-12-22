@@ -245,6 +245,30 @@ test("client error carrying the token is redacted in the log", async () => {
   assert.equal(log.includes("cmdtok"), false, log);
 });
 
+test("a token from tokenCommand is redacted in a store and kept out of the dedupe query", async () => {
+  const f = await tokenFixture(["ok", "cmdtok"]);
+  const query = join(f.dir, "query");
+  const input = store();
+  input.tool_input.content = "Chose X; key is cmdtok today";
+  input.tool_input.metadata = { note: "cmdtok" };
+  const { stdout } = await runExact(input, { ...f.env, AUTOMEM_SYNAPSE_TEST_CLIENT: recordClient, MOCK_QUERY_OUT: query });
+  const out = JSON.parse(stdout).hookSpecificOutput;
+  assert.equal(out.permissionDecision, "allow");
+  assert.equal(out.updatedInput.content, "Chose X; key is [redacted:token] today");
+  assert.equal(stdout.includes("cmdtok"), false, stdout);
+  assert.equal((await readFile(query, "utf8")).includes("cmdtok"), false);
+  assert.equal((await readFile(f.sentinel, "utf8")).trim(), "ok"); // one spawn, shared with dedupe
+});
+
+test("a token from tokenCommand denies a store under secretAction deny", async () => {
+  const f = await tokenFixture(["ok", "cmdtok"], { writePolicy: { secretAction: "deny" } });
+  const input = store();
+  input.tool_input.content = "Chose X; key is cmdtok today";
+  const { stdout } = await runExact(input, f.env);
+  assert.equal(JSON.parse(stdout).hookSpecificOutput.permissionDecision, "deny");
+  assert.equal(stdout.includes("cmdtok"), false, stdout);
+});
+
 test("slow command still emits a decision before the hook timeout", async () => {
   const f = await tokenFixture(["sleep"], { server: { tokenCommandTimeoutMs: 60000 } });
   const t0 = Date.now();

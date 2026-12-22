@@ -27,7 +27,7 @@ export function normalizeCandidate(input, config) {
 // case-sensitive key shape, then re-scans the result. A residual finding or an
 // unterminated private key blocks: we never forward what we failed to clean.
 const UNSAFE = "secret could not be safely redacted";
-// token: config.server.token (env or config, never a spawned command); its exact occurrences
+// token: config.server.token (env, config, or resolved by the store gate); its exact occurrences
 // are redacted as [redacted:token] like any other secret, and found as kind "token" under deny.
 function redactCandidate(input, wp, token) {
   if (wp.secretAction === "deny") return { input, redactions: { kinds: [], count: 0 }, fatal: null };
