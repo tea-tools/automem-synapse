@@ -71,7 +71,7 @@ Per-turn recall sends your prompt, plus the project label when one matches. `/au
 
 Project detection narrows per-turn recall only. Startup, subagent and manual recall and the duplicate check search everything, so it doesn't keep projects apart.
 
-Startup recall skips resumed and forked sessions, which already have their context. IDs of memories already shown are kept in an `automem-synapse` folder in the system temp directory, so they aren't repeated, and files older than seven days are removed at a later session start.
+Startup recall skips resumed and forked sessions, which already have their context. IDs of memories already shown are kept in an `automem-synapse` folder in the system temp directory, so they aren't repeated. The list starts over after a compact or `/clear`, when those memories may no longer be in the conversation. Files older than seven days are removed at a later session start.
 
 ### Subagent recall
 

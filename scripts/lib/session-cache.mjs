@@ -51,9 +51,17 @@ export function pruneOldSessions(maxAgeMs, base, now) {
   return removed;
 }
 
+// After a compact or /clear those memories are no longer in the conversation, so they may
+// be shown again. If the delete fails, the old list stays until the next one.
+export function clearInjectedIds(sessionId, base) {
+  try { unlinkSync(fileFor(sessionId, base)); }
+  catch { /* nothing to clear, or the file is in use */ }
+}
+
 export function addInjectedIds(sessionId, ids, base) {
-  // Append-only: each call only appends, never read-modify-writes, so concurrent hook
-  // processes for the same session can't lose each other's ids (no lockfile needed).
+  // Append-only: each call only appends, never read-modify-writes, so concurrent prompt
+  // hooks for the same session can't lose each other's ids (no lockfile needed). One that
+  // races clearInjectedIds can, which at worst repeats a memory.
   // Small O_APPEND writes don't interleave mid-line; getInjectedIds dedups on read.
   const fresh = (ids || []).filter((id) => isSafeId(id));
   if (!fresh.length) return;
