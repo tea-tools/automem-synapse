@@ -47,11 +47,18 @@ const SECRET_PATTERNS = [
   { kind: "connection-string", regex: /\b(?:postgres|mysql|mongodb|redis):\/\/[^\s]+/i },
 ];
 
-// Only a value that decodes to user:password counts, so "Authorization: Basic authentication" is prose.
+// Only a value that decodes to a readable user:password counts, so "Basic authentication" is prose.
+// "_" can be Base64 or Markdown around the value, so try both readings.
+function isLogin(value) {
+  const v = value.replace(/=+$/, "");
+  if (v.length % 4 === 1) return false;
+  const text = Buffer.from(v, "base64").toString("utf8");
+  return text.includes(":") && !/[\x00-\x1f\x7f\ufffd]/.test(text);
+}
 function findBasic(text, from = 0) {
-  const re = /\bAuthorization\\?["']?\s*[:=]\s*\\?["']?Basic\s+([A-Za-z0-9+\/_-]+)=*/gi;
+  const re = /\bAuthorization\\?["']?[ \t]*[:=][ \t]*\\?["']?Basic[ \t]+[`*]*([A-Za-z0-9+\/_-]+={0,2})/gi;
   re.lastIndex = from;
-  for (let m; (m = re.exec(text)); ) if (Buffer.from(m[1], "base64").includes(":")) return { index: m.index, 0: m[0] };
+  for (let m; (m = re.exec(text)); ) if (isLogin(m[1]) || isLogin(m[1].replace(/^_+|_+$/g, ""))) return { index: m.index, 0: m[0] };
   return null;
 }
 
@@ -168,7 +175,7 @@ export function redactSecrets(input, token) {
   const text = String(input);
   const pem = pemBlocks(text);
   const spans = [...pem.spans];
-  if (token) for (let i = text.indexOf(token); i >= 0; i = text.indexOf(token, i + token.length)) spans.push({ start: i, end: i + token.length, kinds: ["token"] });
+  if (typeof token === "string" && token) for (let i = text.indexOf(token); i >= 0; i = text.indexOf(token, i + token.length)) spans.push({ start: i, end: i + token.length, kinds: ["token"] });
   // Tail ends are memoized per tail kind. A later match whose tail starts inside a range
   // already scanned shares its end (no boundary char lies in between, and a tail never
   // starts mid-escape: it follows a value char, never a backslash), so each tail is scanned

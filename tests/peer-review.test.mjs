@@ -267,3 +267,49 @@ test("an empty MCP result is an error, not an empty recall", async () => {
   await assert.rejects(recall(ok, { content: [] }));
   assert.deepEqual(await recall(ok, { content: [{ type: "text", text: "Found 0 memories" }] }), { text: "Found 0 memories" });
 });
+
+test("Basic logins are found inside Markdown, and prose after the header is left alone", () => {
+  const login = Buffer.from("a:xyz").toString("base64");
+  for (const w of ["_", "__", "`", "**"]) {
+    const s = `Authorization: Basic ${w}${login}${w}`;
+    assert.equal(scanForSecrets(s)[0]?.kind, "basic-auth", s);
+    assert.ok(!redactSecrets(s).text.includes(login.replace(/=+$/, "")), s);
+  }
+  for (const s of ["Authorization: Basic\nOther headers are optional", "Authorization: Basic Other headers", "Authorization: Basic auth or Bearer"]) assert.equal(redactSecrets(s).text, s);
+});
+
+test("a switch that is not true or false counts as off, and bad category lists block writes", async () => {
+  for (const bad of ["false", 0, null, "no"]) {
+    const { env } = await setup({ server: URL_OK, turnRecall: { enabled: bad }, startupRecall: { enabled: bad }, subagentRecall: { enabled: bad }, writePolicy: { dedupeBeforeWrite: bad }, projectOverrides: { "project:x": { enabled: bad } } });
+    const cfg = loadConfig(env.AUTOMEM_CONFIG_PATH);
+    assert.deepEqual([cfg.turnRecall.enabled, cfg.startupRecall.enabled, cfg.subagentRecall.enabled, cfg.writePolicy.dedupeBeforeWrite, cfg.projectOverrides["project:x"].enabled], [false, false, false, false, false], String(bad));
+    assert.equal(cfg.writePolicy.mode, "safe-auto");
+    for (const k of ["turnRecall.enabled", "dedupeBeforeWrite", "projectOverrides"]) assert.match(cfg.configWarnings.join("\n"), new RegExp(k));
+  }
+  for (const [k, bad] of [["blockedCategories", null], ["confirmCategories", "private"], ["blockedCategories", [1]]]) {
+    const { env } = await setup({ server: URL_OK, writePolicy: { [k]: bad } });
+    assert.equal(loadConfig(env.AUTOMEM_CONFIG_PATH).writePolicy.mode, "off", k);
+  }
+  const { env } = await setup({ server: URL_OK, projectOverrides: "off" });
+  assert.equal(loadConfig(env.AUTOMEM_CONFIG_PATH).turnRecall.enabled, false);
+});
+
+test("a token that is not text is ignored", async () => {
+  const saved = process.env.AUTOMEM_API_KEY; delete process.env.AUTOMEM_API_KEY;
+  try {
+    const { env } = await setup({ server: { ...URL_OK, token: [] } });
+    assert.equal(loadConfig(env.AUTOMEM_CONFIG_PATH).server.token, "");
+  } finally { if (saved !== undefined) process.env.AUTOMEM_API_KEY = saved; }
+});
+
+test("malformed MCP results are errors even when they look filled in", async () => {
+  const text = [{ type: "text", text: "Found 0 memories" }];
+  for (const [init, tool] of [[{ protocolVersion: true }, { content: text }], [{ protocolVersion: "2025-03-26" }, { content: { 0: { text: "x" } } }], [{ protocolVersion: "2025-03-26" }, { content: [{ type: "text", text: "" }] }]]) {
+    await withServer(async (q, r) => {
+      let b = ""; for await (const c of q) b += c;
+      const m = JSON.parse(b);
+      r.setHeader("content-type", "application/json");
+      r.end(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: m.method === "initialize" ? init : tool }));
+    }, (base) => assert.rejects(createAutomemClient({ url: base + "/mcp", timeoutMs: 2000 }).recall("x")));
+  }
+});

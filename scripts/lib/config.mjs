@@ -73,7 +73,7 @@ export function loadConfig(path = defaultConfigPath()) {
   // A tokenCommand key (any value; validity is judged in token.mjs) suppresses the plaintext token.
   cfg.server.token = Object.hasOwn(cfg.server, "tokenCommand")
     ? process.env[tokenEnv] || ""
-    : process.env[tokenEnv] || cfg.server.token || "";
+    : process.env[tokenEnv] || (typeof cfg.server.token === "string" ? cfg.server.token : "");
   // Internal, not a user setting: always derived, so a config value can't point it elsewhere.
   const logFile = cfg.observability.logFile;
   cfg.server.tokenBackoffFile = typeof logFile === "string" && logFile ? logFile + ".token-backoff.json" : undefined;
@@ -95,15 +95,27 @@ export function loadConfig(path = defaultConfigPath()) {
     cfg.writePolicy.mode = "off";
     w.push("writePolicy.mode: unknown value; memory writes are blocked");
   }
-  // "writePolicy": "off" or "turnRecall": false means something, so don't fall back to the defaults.
-  if (wrongType(user.writePolicy)) {
-    cfg.writePolicy.mode = "off";
-    w.push("writePolicy: must be an object; memory writes are blocked");
+  // Someone who wrote "writePolicy": "off" or "enabled": "false" meant off, so never fall back to on.
+  const blockWrites = (field, want) => { cfg.writePolicy.mode = "off"; w.push(`${field}: must be ${want}; memory writes are blocked`); };
+  if (wrongType(user.writePolicy)) blockWrites("writePolicy", "an object");
+  for (const k of ["autoWriteCategories", "confirmCategories", "blockedCategories"]) {
+    const v = cfg.writePolicy[k];
+    if (!(Array.isArray(v) && v.every((x) => typeof x === "string"))) blockWrites(`writePolicy.${k}`, "a list of text values");
   }
-  for (const k of ["startupRecall", "subagentRecall", "turnRecall"]) if (wrongType(user[k])) {
-    cfg[k].enabled = false;
-    w.push(`${k}: must be an object; it is turned off`);
+  const checkSwitch = (section, key, name) => {
+    if (section[key] === undefined || typeof section[key] === "boolean") return;
+    section[key] = false;
+    w.push(`${name}.${key}: must be true or false; it is turned off`);
+  };
+  for (const k of ["startupRecall", "subagentRecall", "turnRecall"]) {
+    if (wrongType(user[k])) { cfg[k].enabled = false; w.push(`${k}: must be an object; it is turned off`); }
+    checkSwitch(cfg[k], "enabled", k);
   }
+  checkSwitch(cfg.writePolicy, "dedupeBeforeWrite", "writePolicy");
+  if (wrongType(user.projectOverrides) || Object.values(cfg.projectOverrides).some(wrongType)) {
+    cfg.turnRecall.enabled = false;
+    w.push("projectOverrides: must be an object of objects; per-turn recall is turned off");
+  } else for (const o of Object.values(cfg.projectOverrides)) checkSwitch(o, "enabled", "projectOverrides");
   cfg.configWarnings = w;
   cfg.configInvalid = configInvalid;
   return cfg;

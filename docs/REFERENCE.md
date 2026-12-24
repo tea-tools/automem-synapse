@@ -32,7 +32,7 @@ The config file is `~/.claude/automem-synapse.json`. Set `AUTOMEM_CONFIG_PATH` t
 | `writePolicy.secretAction` | What the gate does with a secret in a memory write (default `"redact"`): `"redact"` replaces each secret with `[redacted:<kind>]` and stores the rest; `"deny"` blocks the whole write. Under both, the whole-payload scan and the `delete_memory`/`associate_memories` ID scans still deny, so `"deny"` is stricter than the pre-redaction gate, not identical to it |
 | `behavior` | Content-length limits: `preferredContentLength` (default `500`, an advisory only) and `maxContentLength` (default `2000`, a hard block) |
 | `observability.logFile` | Path to the JSONL log of gate decisions **and** write outcomes (default: `~/.claude/automem-synapse.log`). `/automem-status` correlates the two over a bounded recent window; log lines written before write-outcome recording existed carry no correlation key and are reported separately rather than counted as failures |
-| `configWarnings` (status output, not a setting) | Default `[]`. Messages naming an ignored or invalid config field, never its value. Shown by `/automem-status` |
+| `configWarnings` (status output, not a setting) | Empty when there are no problems. Messages naming an ignored or invalid config field, never its value. Shown by `/automem-status` |
 
 ## Token command
 
@@ -56,7 +56,10 @@ The config file is `~/.claude/automem-synapse.json`. Set `AUTOMEM_CONFIG_PATH` t
 - an invalid `server.tokenCommand` or `tokenCommandTimeoutMs`
 - an unknown `writePolicy.secretAction`
 - an unknown `writePolicy.mode`, or a `writePolicy` that isn't an object, which blocks memory writes until it's fixed
+- a category list in `writePolicy` that isn't a list of text values, which also blocks memory writes
 - a `startupRecall`, `subagentRecall` or `turnRecall` that isn't an object, which turns that recall off
+- a badly formed `projectOverrides`, which turns per-turn recall off
+- an `enabled` or `dedupeBeforeWrite` that isn't `true` or `false`, which counts as `false`
 
 **A missing file** means defaults. **A file that can't be read, isn't valid JSON, or isn't a JSON object** gives the warning `config: unreadable or invalid JSON`. Until it's fixed, every `mcp__<name>__store_memory`, `update_memory`, `delete_memory` and `associate_memories` call is denied, whatever the server name. Without the config, the plugin can't tell an AutoMem connector from another server with the same tool names. A `mcpServerName` that is present but holds no valid name (`[]`, `""`, a number) blocks them the same way. Leaving the setting out means `"automem"`.
 
