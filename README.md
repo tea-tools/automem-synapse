@@ -11,7 +11,7 @@
 [![GitHub release](https://img.shields.io/github/v/release/tea-tools/automem-synapse)](https://github.com/tea-tools/automem-synapse/releases)
 [![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-A Claude Code plugin that recalls your AutoMem memories automatically: when a session starts, before every turn, and for each subagent. It also checks the memories Claude saves, and redacts the secrets it finds. Works on Windows and macOS, in the terminal or the Claude desktop app.
+A Claude Code plugin that recalls your AutoMem memories automatically: when a session starts, with each prompt you send, and for each subagent. It also checks the memories Claude saves, and redacts the secrets it finds. Works on Windows and macOS, in the terminal or the Claude desktop app.
 
 ---
 
@@ -22,8 +22,20 @@ Claude Code can call AutoMem's tools, but it often won't unless you ask. automem
 - **Startup recall** — your working style, environment and active projects are added to the conversation when a session starts.
 - **Per-turn recall** — memories related to your prompt are added before Claude answers.
 - **Subagent recall** — subagents start with an empty context, so they get a small recall of their own.
-- **Checks before saving** — secrets are redacted, likely duplicates are flagged, and sensitive categories need your OK. If the secret or policy check breaks, the memory isn't saved.
+- **Checks before saving** — secrets are redacted, likely duplicates are flagged, and memories labeled personal, financial, private or identity need your OK. If the secret or policy check breaks, the memory isn't saved.
 - **Corrections keep their history** — the included skill tells Claude to link an outdated memory to its replacement instead of overwriting it.
+
+---
+
+## What it sends, and where
+
+Recall works by searching your AutoMem server, so text leaves your computer automatically:
+
+- **Your prompts.** Each prompt you send is used as a search. Secrets it recognizes are redacted first; everything else is sent as written.
+- **New memories.** Before a memory is saved, its text is sent to look for a duplicate, with secrets redacted. This happens before you're asked to approve it.
+- **Fixed searches.** Three run when a session starts, and three for each subagent.
+
+All of it goes to the one server you set, and the memories that come back become part of Claude's context. To turn any of it off, see [Turning things off](#turning-things-off).
 
 ---
 
@@ -32,7 +44,7 @@ Claude Code can call AutoMem's tools, but it often won't unless you ask. automem
 - **Node.js 20 or newer**, available as `node`. The hooks run on it.
 - **An AutoMem server with a web (HTTP) MCP address**, such as `https://your-server/mcp`. On Railway, that's the public domain of the `mcp-automem` service with `/mcp` added. If you only have the local `npx @verygoodplugins/mcp-automem` setup, you also need [AutoMem's HTTP bridge](https://github.com/verygoodplugins/automem/blob/main/docs/MCP_SSE.md).
 - **Your AutoMem API token**: the value of `AUTOMEM_API_TOKEN` on your AutoMem server. On Railway, it's under the `automem` service's **Variables**.
-- **AutoMem's tools connected to Claude Code**, so Claude can save memories. See [AutoMem's install guide](https://github.com/verygoodplugins/mcp-automem/blob/main/INSTALLATION.md#claude-code).
+- **AutoMem's tools connected to Claude Code**, so Claude can save memories. The plugin's own connection only searches. See [AutoMem's install guide](https://github.com/verygoodplugins/mcp-automem/blob/main/INSTALLATION.md#claude-code).
 
 ---
 
@@ -61,7 +73,7 @@ Create `~/.claude/automem-synapse.json` (on Windows, `%USERPROFILE%\.claude\auto
 
 There is no default server. Until `server.url` is set, recall and the duplicate check stay off.
 
-**Set `mcpServerName` to match how AutoMem is connected.** The plugin only checks memories saved through the names listed here. Any other name is not checked. Look at an AutoMem tool name in Claude Code: the name is the part between `mcp__` and `__store_memory`.
+**Set `mcpServerName` to match how AutoMem is connected.** The plugin only checks memories saved through the names listed here. Any other name is not checked. Look at an AutoMem tool name in Claude Code: the name is the part between `mcp__` and `__store_memory`. If the setting is there but holds no usable name, memory writes are blocked until you fix it.
 
 | How AutoMem is connected | `mcpServerName` |
 |---|---|
@@ -70,11 +82,11 @@ There is no default server. Until `server.url` is set, recall and the duplicate 
 | AutoMem's CLI installer | `"memory"` |
 | A connector in the Claude desktop app | The connector's ID |
 
-To cover more than one, use a list: `["automem", "<connector-id>"]`.
+To cover more than one, use a list: `["automem", "<connector-id>"]`. They all share one `server.url`, so only list names that lead to the same AutoMem server.
 
 ### 3. Add your token
 
-Store the token in an environment variable, not in the config file.
+Store the token in an environment variable named `AUTOMEM_API_KEY`, not in the config file. It's the same value your server calls `AUTOMEM_API_TOKEN`.
 
 **Windows (PowerShell):**
 
@@ -94,9 +106,9 @@ Using the desktop app on a Mac? Follow [Desktop app (macOS)](#desktop-app-macos)
 
 Quit Claude Code (or the desktop app) completely, open it from a new terminal, then:
 
-1. Run `/automem-status`. You want `healthy: true`, `tokenPresent: true` and an empty `configWarnings`.
+1. Run `/automem-status`. You want `healthy: true`, `tokenPresent: true` and an empty `configWarnings`. This shows the server is up and a token was found, not that the token is right.
 2. Run `/automem-recall working style`. It should return memories, or say none were found. An error here usually means the token is wrong.
-3. Ask Claude to remember something, then run `/automem-status` again. The `confirmed` count under `writeOutcomes` should go up. If it doesn't, check `mcpServerName`.
+3. Ask Claude to save a test memory as a `Decision` with importance 0.9, then run `/automem-status` again. The `confirmed` count under `writeOutcomes` should go up. If it doesn't, read the reason Claude was given, then check `mcpServerName`.
 
 ### Desktop app (macOS)
 
@@ -129,7 +141,15 @@ claude plugin marketplace update vaniteav-marketplace
 claude plugin update automem-synapse@vaniteav-marketplace
 ```
 
-Restart Claude Code afterwards. Check the [changelog](CHANGELOG.md) for changes to defaults.
+Restart Claude Code afterwards.
+
+**Coming from 0.1.x?**
+
+- Set `server.url`. Earlier versions had a built-in server address, and if you never set your own, your prompts, token and memory text went there. In that case, replace your token.
+- A secret used to block the whole memory. Now it's redacted and the rest is saved. To keep the old behavior, set `"secretAction": "deny"` under `writePolicy`.
+- Subagent recall is new, and on by default.
+
+The [changelog](CHANGELOG.md) has the rest.
 
 To remove it:
 
@@ -137,13 +157,15 @@ To remove it:
 claude plugin uninstall automem-synapse@vaniteav-marketplace
 ```
 
+Your memories, your AutoMem connection and the token variable stay as they are. You can delete `~/.claude/automem-synapse.json` and the files starting with `automem-synapse.log` beside it.
+
 ---
 
 ## Commands
 
 | Command | What it does |
 |---|---|
-| `/automem-status` | Shows the connection, active settings, config problems, and whether recent memories were actually saved |
+| `/automem-status` | Shows the connection, active settings, config problems, and whether recent saves, edits, links and deletes went through |
 | `/automem-recall <query>` | Runs a recall by hand, to see what AutoMem returns |
 
 ---
@@ -152,8 +174,8 @@ claude plugin uninstall automem-synapse@vaniteav-marketplace
 
 | Action | What the plugin does |
 |---|---|
-| **Save** (`store_memory`) | Redacts secrets, tidies the fields, applies your [write policy](#write-policy), then looks for a duplicate |
-| **Edit** (`update_memory`) | Redacts secrets, then checks length and categories. Asks first for sensitive categories |
+| **Save** (`store_memory`) | Redacts secrets, puts the text on one line, lowercases the tags, applies your [write policy](#write-policy), then looks for a duplicate |
+| **Edit** (`update_memory`) | Redacts secrets, then checks length and categories. Asks first if the edit itself is labeled sensitive |
 | **Link** (`associate_memories`) | Blocks it if it contains a secret; otherwise allows it |
 | **Delete** (`delete_memory`) | Blocks it if it contains a secret; otherwise Claude Code's normal permission prompt decides |
 
@@ -161,7 +183,7 @@ A redacted secret is replaced with a label such as `[redacted:anthropic-key]`, a
 
 If the duplicate check can't reach your server, the memory is still allowed, because the other checks have already passed.
 
-**Limits:** redaction is there to catch accidents. It recognizes common secret formats, and it isn't a guarantee. It doesn't look for personal data such as email addresses. A token that comes from `tokenCommand` is recognized in new memories, but not in edits.
+**Limits:** redaction is there to catch accidents. It recognizes common secret formats, and it isn't a guarantee. It doesn't look for personal data such as email addresses. Sensitive memories are recognized by their category and tags, not by reading the text, and an edit isn't compared with the memory it changes. To review everything yourself, use `confirm-all`. A token that comes from `tokenCommand` is recognized in new memories, but not in edits.
 
 ### Write policy
 
@@ -185,9 +207,11 @@ These are the defaults:
 
 | Mode | Behavior |
 |---|---|
-| `safe-auto` | Saves the `autoWriteCategories` without asking, and asks about everything else. **Default.** |
+| `safe-auto` | Saves the `autoWriteCategories` without asking and asks about other new memories. Edits go through unless they're labeled sensitive. **Default.** |
 | `confirm-all` | Asks about every save and edit. |
 | `off` | Blocks every save, edit, link and delete. |
+
+In every mode, blocked categories, text that's too long, and new memories below `minImportanceToWrite` are refused. Importance is filled in from the memory's type when Claude leaves it out, and for `Context` and `Habit` that falls below the default 0.7. See [how a memory is rated](docs/REFERENCE.md#how-a-memory-is-rated).
 
 ---
 
@@ -201,6 +225,17 @@ Any setting you leave out uses its default. Examples to copy from [`examples/`](
 
 Every setting is listed in the [reference](docs/REFERENCE.md), along with log details and the exact redaction rules.
 
+### Turning things off
+
+| To stop | Set |
+|---|---|
+| Searching with your prompts | `"turnRecall": { "enabled": false }` |
+| Recall when a session starts | `"startupRecall": { "enabled": false }` |
+| Recall for subagents | `"subagentRecall": { "enabled": false }` |
+| Sending new memories for the duplicate check | `"dedupeBeforeWrite": false` under `writePolicy` |
+
+To stop everything, uninstall the plugin. `"mode": "off"` blocks memory writes but doesn't stop recall.
+
 ---
 
 ## How it works
@@ -213,7 +248,9 @@ Every setting is listed in the [reference](docs/REFERENCE.md), along with log de
 | `PreToolUse` | Checks AutoMem saves, edits, links and deletes before they run |
 | `PostToolUse` / `PostToolUseFailure` | Record whether the write succeeded, never what it contained |
 
-Each hook is a short-lived `node` command with no dependencies. The plugin's only network calls go to the `server.url` you set. If recall fails or is slow, your session carries on without it.
+Each hook is a short-lived `node` command with no dependencies. Its network calls go to the server in `server.url`. If you use `tokenCommand`, that program may make its own. If recall fails, your session carries on without it; a slow server can delay a prompt by a few seconds.
+
+A log of decisions and results, without memory text, is kept in `~/.claude/automem-synapse.log`. It isn't trimmed automatically.
 
 ---
 
@@ -226,7 +263,7 @@ npm test            # offline tests, no server needed
 npm run test:smoke  # live tests
 ```
 
-The live tests need `AUTOMEM_API_KEY`. The recall test uses the server in your own config; the write-check test runs only when `AUTOMEM_SMOKE_URL` is set.
+The live tests run only when `AUTOMEM_API_KEY` and `AUTOMEM_SMOKE_URL` (your server address) are both set. They don't save anything.
 
 To install from your local copy, run `claude plugin marketplace add ./` in the repo, then the same install command as above.
 

@@ -7,6 +7,7 @@ Setup is in the [README](../README.md). This page covers every setting and the e
 - [Config problems](#config-problems)
 - [Recall](#recall)
 - [Redaction](#redaction)
+- [How a memory is rated](#how-a-memory-is-rated)
 - [When a write is denied](#when-a-write-is-denied)
 - [Log and status](#log-and-status)
 
@@ -26,7 +27,7 @@ The config file is `~/.claude/automem-synapse.json`. Set `AUTOMEM_CONFIG_PATH` t
 | `subagentRecall` | Recall for subagents: `enabled` (`true`), `queries` (the three `startupRecall` queries), `tags` (`[]`), `tagMode` (`"any"`), `limit` (`3`), `maxBytes` (`2000`), `timeoutMs` (`7000`). See [Subagent recall](#subagent-recall) |
 | `turnRecall` | Per-prompt recall: limits, memory types, relation/entity expansion, timeout |
 | `projectDetection` | Map a piece of text to a project tag. If the text appears anywhere in the folder path or your prompt, per-turn recall is limited to that tag, e.g. `{ "my-app": "project:my-app" }` |
-| `projectOverrides` | Per-turn recall settings for one project, keyed by its tag, e.g. `{ "project:my-app": { "limit": 10 } }` |
+| `projectOverrides` | Per-turn recall settings for one project, keyed by its tag, e.g. `{ "project:my-app": { "limit": 10 } }`. `"enabled": false` stops prompts for that project from being sent. `timeoutMs` can't be set per project |
 | `writePolicy` | Write mode, auto/confirm/blocked categories, importance threshold, dedupe |
 | `writePolicy.secretAction` | What the gate does with a secret in a memory write (default `"redact"`): `"redact"` replaces each secret with `[redacted:<kind>]` and stores the rest; `"deny"` blocks the whole write. Under both, the whole-payload scan and the `delete_memory`/`associate_memories` ID scans still deny, so `"deny"` is stricter than the pre-redaction gate, not identical to it |
 | `behavior` | Content-length limits: `preferredContentLength` (default `500`, an advisory only) and `maxContentLength` (default `2000`, a hard block) |
@@ -44,20 +45,28 @@ The config file is `~/.claude/automem-synapse.json`. Set `AUTOMEM_CONFIG_PATH` t
 - **Failures stay quiet.** Recall is skipped, dedupe degrades open, the log records `{"token":"command-failed","reason":…}` without the command's output, and `/automem-status` reports `tokenSource` and `tokenError`.
 - **Failures back off.** After a `timeout`, `exit`, `empty`, `malformed` or `not-found` failure, no hook runs the command again for `tokenCommandBackoffMs` (default `300000`, 5 minutes; `0` disables). Those hooks log reason `backoff` and skip it, so a broken or slow credential command doesn't stall every hook. The backoff is recorded in a marker file next to the log, `<observability.logFile>.token-backoff.json`, which holds only `until` (ms epoch) and `reason`. An env-var token is never blocked by it. Without an env-var token, `/automem-status` always runs the command, and a success there (or in any hook) deletes the marker. With an env-var token present, status reports `tokenSource: "env-or-config"` and does not run the command, retry it, or clear a marker; remove the env var to see the command's own state. To retry at once, run `/automem-status` (with no env-var token set) or delete the file. A timeout cut short by a hook's own time budget also arms the backoff, so don't set `tokenCommandTimeoutMs` above about 8 s expecting it to cover a first-time approval prompt (such as 1Password's); approve it once, then run `/automem-status`, which retries and clears the backoff.
 - **Trust boundary:** the config file, and any file `AUTOMEM_CONFIG_PATH` points to, is now executable configuration. Anyone who can write it can run a program as you.
-- The smoke tests stay env-only. Both are skipped unless `AUTOMEM_API_KEY` is set (`live-gate-dedupe` also needs `AUTOMEM_SMOKE_URL`), and neither runs `tokenCommand`: `live-recall` reads only the env token, and `live-gate-dedupe` runs the gate on its own temp config (a temp log and env-only auth), never on yours.
+- The smoke tests stay env-only. Both are skipped unless `AUTOMEM_API_KEY` and `AUTOMEM_SMOKE_URL` are set. Neither reads your config or runs `tokenCommand`.
 
 ## Config problems
 
 `/automem-status` lists problems under `configWarnings`, naming the field but never its value:
 
 - `server.url` isn't set
-- dropped `mcpServerName` entries (names are also trimmed)
+- dropped `mcpServerName` entries (names are also trimmed), or no valid name at all
 - an invalid `server.tokenCommand` or `tokenCommandTimeoutMs`
 - an unknown `writePolicy.secretAction`
 
-**A missing file** means defaults. **A file that can't be read, isn't valid JSON, or isn't a JSON object** gives the warning `config: unreadable or invalid JSON`. Until it's fixed, every `mcp__<name>__store_memory`, `update_memory`, `delete_memory` and `associate_memories` call is denied, whatever the server name. Without the config, the plugin can't tell an AutoMem connector from another server with the same tool names.
+**A missing file** means defaults. **A file that can't be read, isn't valid JSON, or isn't a JSON object** gives the warning `config: unreadable or invalid JSON`. Until it's fixed, every `mcp__<name>__store_memory`, `update_memory`, `delete_memory` and `associate_memories` call is denied, whatever the server name. Without the config, the plugin can't tell an AutoMem connector from another server with the same tool names. A `mcpServerName` that is present but holds no valid name (`[]`, `""`, a number) blocks them the same way. Leaving the setting out means `"automem"`.
 
 ## Recall
+
+### What is sent
+
+Per-turn recall sends your prompt, plus the project label when one matches. `/automem-recall` sends your query. Secrets and your AutoMem token are redacted from both first, and nothing is sent when they can't be redacted safely. Without `server.url`, nothing is sent and `tokenCommand` isn't run for recall.
+
+Project detection narrows per-turn recall only. Startup, subagent and manual recall and the duplicate check search everything, so it doesn't keep projects apart.
+
+Startup recall skips resumed and forked sessions, which already have their context. IDs of memories already shown are kept in an `automem-synapse` folder in the system temp directory, so they aren't repeated, and files older than seven days are removed at a later session start.
 
 ### Subagent recall
 
@@ -72,7 +81,7 @@ Startup, per-turn, subagent and `/automem-recall` output all go through the secr
 - When credential text overlaps ambiguously, a text result is withheld whole. In a JSON list, only that record is dropped.
 - A JSON result that isn't a list is withheld whole if one of its keys holds a secret or the token.
 - `/automem-recall` prints JSON results one per line and says how many it withheld. It withholds all of a non-JSON result that contains a private key with no END line.
-- A memory ID is kept only if it is 1–128 characters of `A-Z a-z 0-9 . _ : -`, doesn't look like a credential and isn't the token. Other IDs are left out of recall, the duplicate prompt, the log and the session cache.
+- A memory ID is kept only if it is 1–128 characters of `A-Z a-z 0-9 . _ : -`, doesn't look like a credential and isn't the token. Other IDs are left out of recall, the duplicate prompt, the log and the session cache. `/automem-recall` prints a plain-text result as the server laid it out, so there IDs are only redacted.
 
 ## Redaction
 
@@ -84,6 +93,26 @@ With `writePolicy.secretAction: "redact"` (the default), secrets in the content,
 - **Metadata pairs** such as `{"db_password": "S3cr3t…"}` keep the key, and the value becomes `[redacted:secret-assignment]`.
 - **Your AutoMem token** becomes `[redacted:token]` wherever the plugin knows it. A token from an environment variable or the config is always known. A `tokenCommand` token is known only for `store_memory` with `dedupeBeforeWrite` on, which is the default.
 - **You're told** the number and kinds of secrets. Values are never shown or logged. The duplicate check uses the redacted text.
+
+## How a memory is rated
+
+When Claude leaves out the importance or category, they come from the memory's type:
+
+| Type | Importance | Category |
+|---|---|---|
+| `Decision` | 0.90 | `technical-decision` |
+| `Preference` | 0.85 | `preference` |
+| `Pattern` | 0.80 | `agent-pattern` |
+| `Insight` | 0.80 | `tooling-lesson` |
+| `Style` | 0.70 | `context` |
+| `Habit` | 0.65 | `context` |
+| `Context` (also used when there's no type) | 0.60 | `context` |
+
+Tags can change the category. With the default threshold of 0.7, a `Habit` or `Context` memory needs an explicit importance to be saved.
+
+Blocked and confirm categories are matched against `category`, `metadata.category` and the tags, and the strictest match wins. The memory's text isn't read for this.
+
+A memory that is approved automatically is saved with its text on one line, tags lowercased, numbers brought into range, a source and category added, and unknown fields dropped. When you're asked first and nothing was redacted, it's saved as Claude wrote it.
 
 ## When a write is denied
 

@@ -5,10 +5,10 @@ description: How to use automem-synapse — automatic AutoMem recall and the fai
 
 # automem-synapse
 
-This plugin recalls AutoMem memories automatically (session start, every turn, and each subagent) and checks memory writes made through the server names in `mcpServerName`.
+This plugin recalls AutoMem memories automatically (session start, each prompt, and each subagent) and checks memory writes made through the server names in `mcpServerName`.
 
 ## Storing a memory
-Just call `mcp__automem__store_memory` as normal. The PreToolUse gate will:
+Just call AutoMem's `store_memory` tool as normal. The tool names below are short: use the full name this session lists, such as `mcp__automem__store_memory`. The PreToolUse gate will:
 - **redact** secrets (API keys, tokens, private keys, credential assignments) to `[redacted:<kind>]` and store the rest; it tells you which kinds it redacted. It still **denies** blocked categories, a secret it cannot safely redact (such as a private key with no END line), and any secret in `delete_memory`/`associate_memories`. With `writePolicy.secretAction: "deny"` any secret blocks the whole write,
 - **ask** you to confirm sensitive categories or likely duplicates (it returns the existing memory's ID),
 - **allow** routine writes, transparently normalizing tags/importance/type first.
@@ -16,10 +16,10 @@ Just call `mcp__automem__store_memory` as normal. The PreToolUse gate will:
 ## Recording a correction (provenance)
 When a memory is wrong or outdated, do NOT just overwrite silently:
 1. Store (or update) the corrected memory.
-2. Link old → new with `mcp__automem__associate_memories` using a relationship type of `EVOLVED_INTO` (superseded) or `CONTRADICTS` (conflicting). This preserves history (archive-never-delete).
+2. Link old → new with `associate_memories` using a relationship type of `EVOLVED_INTO` (superseded) or `CONTRADICTS` (conflicting). This preserves history (archive-never-delete).
 
 ## Duplicates
-If the gate says `ask` with "possible duplicate of memory <id>", prefer `mcp__automem__update_memory` on that ID over creating a near-identical memory. If it says "possible duplicate of an existing memory" (no ID: the matched ID wasn't safe to show), recall the topic first to find the memory to update.
+If the gate says `ask` with "possible duplicate of memory <id>", prefer `update_memory` on that ID over creating a near-identical memory. If it says "possible duplicate of an existing memory" (no ID: the matched ID wasn't safe to show), recall the topic first to find the memory to update.
 
 ## Debugging
 - `/automem-status` — health, connectivity, active config, log file.
