@@ -313,3 +313,34 @@ test("malformed MCP results are errors even when they look filled in", async () 
     }, (base) => assert.rejects(createAutomemClient({ url: base + "/mcp", timeoutMs: 2000 }).recall("x")));
   }
 });
+
+test("credentials are found when Markdown wraps the whole line or the login is on the next line", () => {
+  const login = Buffer.from("a:xyz").toString("base64"), opaque = "abc123def456ghi789";
+  for (const s of [`_Authorization: Basic ${login}_`, `Authorization: Basic\n  ${login}`, `_Bearer ${opaque}_`, `_postgres://u:${opaque}@h/db_`]) {
+    assert.ok(scanForSecrets(s).length, s);
+    assert.ok(![login.replace(/=+$/, ""), opaque].some((v) => redactSecrets(s).text.includes(v)), s);
+  }
+  const start = Date.now();
+  redactSecrets("Authorization: Basic a" + "_".repeat(200000) + "b");
+  assert.ok(Date.now() - start < 1000, `took ${Date.now() - start}ms`);
+});
+
+test("every mistyped recall switch is off and mistyped write limits block writes", async () => {
+  const flags = { expandRelations: "false", expandEntities: "false" };
+  let { env } = await setup({ server: URL_OK, turnRecall: flags, projectOverrides: { "project:x": flags } });
+  const cfg = loadConfig(env.AUTOMEM_CONFIG_PATH);
+  for (const c of [cfg.turnRecall, cfg.projectOverrides["project:x"]]) assert.deepEqual([c.expandRelations, c.expandEntities], [false, false]);
+  for (const extra of [{ writePolicy: { minImportanceToWrite: false } }, { writePolicy: { dedupeMinScore: "1" } }, { behavior: { maxContentLength: "long" } }, { behavior: false }]) {
+    ({ env } = await setup({ server: URL_OK, ...extra }));
+    assert.equal(loadConfig(env.AUTOMEM_CONFIG_PATH).writePolicy.mode, "off", JSON.stringify(extra));
+  }
+});
+
+test("a recall reply must be a text block", async () => {
+  await withServer(async (q, r) => {
+    let b = ""; for await (const c of q) b += c;
+    const m = JSON.parse(b);
+    r.setHeader("content-type", "application/json");
+    r.end(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: "2025-03-26", content: [{ type: "image", text: "Found 0 memories" }] } }));
+  }, (base) => assert.rejects(createAutomemClient({ url: base + "/mcp", timeoutMs: 2000 }).recall("x")));
+});

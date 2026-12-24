@@ -12,7 +12,7 @@ const QUOTED_VALUE = String.raw`(?!<|your[-_]|example|placeholder|xxx|\.\.\.|\{\
 // Shape rules start at (?<![A-Za-z0-9]) rather than \b, so Markdown's _token_ is seen.
 const SECRET_PATTERNS = [
   { kind: "private-key", regex: /-----BEGIN\s+(?:(?:RSA|EC|DSA|OPENSSH|ENCRYPTED)\s+)?PRIVATE\s+KEY-----/i },
-  { kind: "bearer-token", regex: /\bBearer\s+[A-Za-z0-9._~+\/-]+=*/i },
+  { kind: "bearer-token", regex: /(?<![A-Za-z0-9])Bearer\s+[A-Za-z0-9._~+\/-]+=*/i },
   { kind: "basic-auth", find: findBasic },
   { kind: "github-token", regex: /(?<![A-Za-z0-9])(?:gh[pousr]|github_pat)_[A-Za-z0-9_]{20,}\b/ },
   { kind: "anthropic-key", regex: /(?<![A-Za-z0-9])sk-ant-[A-Za-z0-9_-]{20,}\b/ },
@@ -44,7 +44,7 @@ const SECRET_PATTERNS = [
   // HERE. The 11 shape-based rules above still catch every known token format regardless of
   // assignment syntax, and a test asserts that explicitly.
   { kind: "secret-assignment", regex: new RegExp(`(?<![A-Za-z0-9]|[A-Za-z0-9][_.-])(?:[A-Za-z0-9]+[_.-])*${CRED_WORD}\\b(?:\\\\?['"])?\\s*[:=]\\s*(?:(?:\\\\?['"])?${CRED_VALUE}|\\\\?['"]${QUOTED_VALUE})`, "i") }, // optional \ before quotes: JSON-escaped text
-  { kind: "connection-string", regex: /\b(?:postgres|mysql|mongodb|redis):\/\/[^\s]+/i },
+  { kind: "connection-string", regex: /(?<![A-Za-z0-9])(?:postgres|mysql|mongodb|redis):\/\/[^\s]+/i },
 ];
 
 // Only a value that decodes to a readable user:password counts, so "Basic authentication" is prose.
@@ -55,10 +55,16 @@ function isLogin(value) {
   const text = Buffer.from(v, "base64").toString("utf8");
   return text.includes(":") && !/[\x00-\x1f\x7f\ufffd]/.test(text);
 }
+function trimUnderscores(v) { // a loop, because /_+$/ is quadratic on a long run
+  let a = 0, b = v.length;
+  while (v[a] === "_") a++;
+  while (b > a && v[b - 1] === "_") b--;
+  return v.slice(a, b);
+}
 function findBasic(text, from = 0) {
-  const re = /\bAuthorization\\?["']?[ \t]*[:=][ \t]*\\?["']?Basic[ \t]+[`*]*([A-Za-z0-9+\/_-]+={0,2})/gi;
+  const re = /(?<![A-Za-z0-9])Authorization\\?["']?[ \t]*[:=][ \t]*\\?["']?Basic(?:[ \t]+|[ \t]*\r?\n[ \t]+)[`*]*([A-Za-z0-9+\/_-]+={0,2})/gi;
   re.lastIndex = from;
-  for (let m; (m = re.exec(text)); ) if (isLogin(m[1]) || isLogin(m[1].replace(/^_+|_+$/g, ""))) return { index: m.index, 0: m[0] };
+  for (let m; (m = re.exec(text)); ) if (isLogin(m[1]) || isLogin(trimUnderscores(m[1]))) return { index: m.index, 0: m[0] };
   return null;
 }
 

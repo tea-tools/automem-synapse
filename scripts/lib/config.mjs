@@ -45,6 +45,7 @@ function mergeSection(def, user) {
   return { ...def, ...(user && typeof user === "object" && !Array.isArray(user) ? user : {}) };
 }
 
+const EXPAND = ["expandRelations", "expandEntities"];
 const wrongType = (v) => v !== undefined && !(v && typeof v === "object" && !Array.isArray(v));
 
 export function loadConfig(path = defaultConfigPath()) {
@@ -102,6 +103,10 @@ export function loadConfig(path = defaultConfigPath()) {
     const v = cfg.writePolicy[k];
     if (!(Array.isArray(v) && v.every((x) => typeof x === "string"))) blockWrites(`writePolicy.${k}`, "a list of text values");
   }
+  if (wrongType(user.behavior)) blockWrites("behavior", "an object");
+  for (const [section, key] of [["writePolicy", "minImportanceToWrite"], ["writePolicy", "dedupeMinScore"], ["behavior", "maxContentLength"], ["behavior", "preferredContentLength"]]) {
+    if (cfg[section][key] !== undefined && typeof cfg[section][key] !== "number") blockWrites(`${section}.${key}`, "a number");
+  }
   const checkSwitch = (section, key, name) => {
     if (section[key] === undefined || typeof section[key] === "boolean") return;
     section[key] = false;
@@ -110,12 +115,13 @@ export function loadConfig(path = defaultConfigPath()) {
   for (const k of ["startupRecall", "subagentRecall", "turnRecall"]) {
     if (wrongType(user[k])) { cfg[k].enabled = false; w.push(`${k}: must be an object; it is turned off`); }
     checkSwitch(cfg[k], "enabled", k);
+    for (const x of EXPAND) checkSwitch(cfg[k], x, k);
   }
   checkSwitch(cfg.writePolicy, "dedupeBeforeWrite", "writePolicy");
   if (wrongType(user.projectOverrides) || Object.values(cfg.projectOverrides).some(wrongType)) {
     cfg.turnRecall.enabled = false;
     w.push("projectOverrides: must be an object of objects; per-turn recall is turned off");
-  } else for (const o of Object.values(cfg.projectOverrides)) checkSwitch(o, "enabled", "projectOverrides");
+  } else for (const o of Object.values(cfg.projectOverrides)) for (const x of ["enabled", ...EXPAND]) checkSwitch(o, x, "projectOverrides");
   cfg.configWarnings = w;
   cfg.configInvalid = configInvalid;
   return cfg;
