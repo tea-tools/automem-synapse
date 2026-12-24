@@ -27,7 +27,7 @@ async function session() {
   return {
     tmp, id, base,
     shown: () => getInjectedIds(id, base).sort(),
-    seed: (...ids) => addInjectedIds(id, ids, base),
+    seed: (...ids) => { addInjectedIds(id, ids, base); assert.deepEqual(getInjectedIds(id, base), ids, "seeded"); },
     start: (source, env = {}) => run("session-start", { source }, { MOCK_RECALL_TEXT: found("B"), ...env }),
     prompt: (...ids) => run("user-prompt-submit", { prompt: "work on the gate" }, { MOCK_RECALL_TEXT: found(...ids) }),
     config(overrides) {

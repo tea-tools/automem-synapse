@@ -20,7 +20,7 @@ import { resolveToken, hookDeadline } from "./lib/token.mjs";
     // unconfigured install, and stale files need collecting in exactly those cases too.
     // Needs no config and cannot throw (see pruneOldSessions).
     pruneOldSessions(SESSION_CACHE_TTL_MS);
-    // Same session ID, but the memories shown so far are gone from the conversation. Also
+    // Memories shown so far may no longer be in the conversation (see clearInjectedIds). Also
     // ahead of the early returns: per-turn recall needs this even if startup recall is off.
     if (event.source === "compact" || event.source === "clear") clearInjectedIds(event.session_id);
     // Recall only where context does NOT already carry it: startup (empty), clear

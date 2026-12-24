@@ -2,14 +2,22 @@
 // { code: null, signal }, never 0. Isolated by default so no test can read the user's
 // ~/.claude/automem-synapse.json (its tokenCommand may run a real credential tool).
 import { execFile } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 
+// Hooks prune and clear session lists in the system temp folder. Give this test process and
+// its hooks their own (os.tmpdir() reads these on every call), removed when the tests end.
+const tmp = mkdtempSync(join(tmpdir(), "amsyn-tests-"));
+const tempEnv = { TMPDIR: tmp, TEMP: tmp, TMP: tmp };
+Object.assign(process.env, tempEnv);
+process.on("exit", () => { try { rmSync(tmp, { recursive: true, force: true }); } catch { /* best-effort */ } });
+
 // merge: spread process.env under env. isolate: temp config + log unless env names a config.
 export async function runHook(script, input, env = {}, { merge = true, isolate = true } = {}) {
-  const childEnv = merge ? { ...process.env, ...env } : { ...env };
+  const childEnv = merge ? { ...process.env, ...env } : { ...tempEnv, ...env };
   if (isolate) {
     if (!("AUTOMEM_API_KEY" in env)) delete childEnv.AUTOMEM_API_KEY;
     if (!env.AUTOMEM_CONFIG_PATH) {

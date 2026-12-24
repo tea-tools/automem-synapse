@@ -51,8 +51,8 @@ export function pruneOldSessions(maxAgeMs, base, now) {
   return removed;
 }
 
-// After a compact or /clear those memories are no longer in the conversation, so they may
-// be shown again. If the delete fails, the old list stays until the next one.
+// After a compact or /clear those memories may no longer be in the conversation, so they
+// can be shown again. If the delete fails, the old list stays until the next one.
 export function clearInjectedIds(sessionId, base) {
   try { unlinkSync(fileFor(sessionId, base)); }
   catch { /* nothing to clear, or the file is in use */ }
