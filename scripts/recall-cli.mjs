@@ -9,14 +9,17 @@ import { classifyError } from "./lib/error-class.mjs";
   const query = process.argv.slice(2).join(" ").trim();
   if (!query) { process.stdout.write("Usage: recall-cli <query>\n"); return; }
   const config = loadConfig();
+  if (config.configInvalid) { process.stdout.write("Recall is off: the automem-synapse config can't be read or is invalid JSON\n"); return; }
   if (!config.server.url) { process.stdout.write("Recall is off: set server.url in ~/.claude/automem-synapse.json\n"); return; }
   try {
     // shortcut: no host timeout applies to the CLI; mirrors status.mjs's 10 s budget.
     const tok = await resolveToken(config.server, hookDeadline(10));
     if (tok.error) { process.stdout.write(`Recall failed: token command failed (${tok.error})\n`); return; }
+    const safe = redactSecrets(query, tok.token);
+    if (safe.fatal) { process.stdout.write("Recall not sent: the query contains credential text that could not be safely redacted.\n"); return; }
     const createClient = await getClientFactory();
     const client = createClient({ url: config.server.url, token: tok.token, timeoutMs: config.startupRecall.timeoutMs });
-    const { text } = await client.recall(query, { limit: config.turnRecall.limit });
+    const { text } = await client.recall(safe.text, { limit: config.turnRecall.limit });
     // Recall output goes to the model's context via the slash command. JSON is decoded and
     // sanitized per record by the hooks' own path; plain text keeps its layout (IDs, scores),
     // with the exact token stripped and secrets redacted.

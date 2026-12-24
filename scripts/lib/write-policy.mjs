@@ -17,7 +17,7 @@ export function normalizeCandidate(input, config) {
     importance: clampNumber(input.importance, 0, 1, defaultImportanceForType(input.type)),
     confidence: clampNumber(input.confidence, 0, 1, 0.9),
     source: input.source || wp.defaultSource || "claude-code-session",
-    category: (input.category || inferCategory(input.type, tags)).toLowerCase(),
+    category: (input.category || inferCategory(input.type, tags)).trim().toLowerCase(),
     metadata: input.metadata,
   };
 }
@@ -114,14 +114,14 @@ export function evaluateEditPolicy(rawInput, config) {
 function tokenFinding(value, token, redacted) {
   return containsToken(value, token, { exemptLabels: redacted }) ? [{ kind: "token", match: "[redacted]" }] : [];
 }
-function isBlockedCategory(c, wp) {
-  const s = new Set((wp.blockedCategories || []).map((x) => x.toLowerCase()));
-  return s.has(c.category || "") || c.tags.some((t) => s.has(t));
+// metadata.category is stored too, so it counts as well as the top-level category: the stricter one wins.
+function matchesCategory(c, list) {
+  const clean = (x) => String(x).trim().toLowerCase();
+  const s = new Set((list || []).map(clean));
+  return [c.category, c.metadata?.category, ...c.tags].flat(Infinity).some((x) => x != null && s.has(clean(x)));
 }
-function isConfirmCategory(c, wp) {
-  const s = new Set((wp.confirmCategories || []).map((x) => x.toLowerCase()));
-  return s.has(c.category || "") || c.tags.some((t) => s.has(t));
-}
+const isBlockedCategory = (c, wp) => matchesCategory(c, wp.blockedCategories);
+const isConfirmCategory = (c, wp) => matchesCategory(c, wp.confirmCategories);
 function isAutoCategory(c, wp) {
   const s = new Set((wp.autoWriteCategories || []).map((x) => x.toLowerCase()));
   return s.has(c.category || "") || s.has(c.type.toLowerCase()) || c.tags.some((t) => s.has(t));

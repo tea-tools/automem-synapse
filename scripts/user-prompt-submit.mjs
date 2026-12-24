@@ -14,7 +14,7 @@ import { resolveToken, hookDeadline } from "./lib/token.mjs";
     const prompt = (event.prompt || "").trim();
     if (!prompt) return process.exit(0);
     const config = loadConfig();
-    if (!config.turnRecall.enabled) return process.exit(0);
+    if (!config.server.url || !config.turnRecall.enabled) return process.exit(0);
     const tok = await resolveToken(config.server, deadline);
     if (tok.error) appendLog(config.observability.logFile, { hook: "UserPromptSubmit", session: event.session_id, token: "command-failed", reason: tok.error });
     if (!tok.token) return process.exit(0);

@@ -26,7 +26,7 @@ import { resolveToken, hookDeadline } from "./lib/token.mjs";
     if (event.source && !["startup", "clear", "compact"].includes(event.source)) return process.exit(0);
     const config = loadConfig();
     const sc = config.startupRecall;
-    if (!sc.enabled || !Array.isArray(sc.queries) || !sc.queries.length) return process.exit(0);
+    if (!config.server.url || !sc.enabled || !Array.isArray(sc.queries) || !sc.queries.length) return process.exit(0);
     const tok = await resolveToken(config.server, deadline);
     if (tok.error) appendLog(config.observability.logFile, { hook: "SessionStart", session: event.session_id, token: "command-failed", reason: tok.error });
     if (!tok.token) return process.exit(0);

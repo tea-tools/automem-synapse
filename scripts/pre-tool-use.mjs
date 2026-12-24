@@ -9,12 +9,13 @@ import { getClientFactory, readStdin } from "./lib/runtime.mjs";
 import { resolveToken, hookDeadline } from "./lib/token.mjs";
 
 // systemMessage is shown to the user; an allow's permissionDecisionReason is not.
+// Resolves once stdout has flushed: process.exit() would cut a decision larger than the pipe buffer.
 function emit(decision, reason, updatedInput, systemMessage) {
   const hookSpecificOutput = { hookEventName: "PreToolUse", permissionDecision: decision, permissionDecisionReason: reason };
   if (updatedInput) hookSpecificOutput.updatedInput = updatedInput;
   const out = { hookSpecificOutput };
   if (systemMessage) out.systemMessage = systemMessage;
-  process.stdout.write(JSON.stringify(out));
+  return new Promise((done) => process.stdout.write(JSON.stringify(out), () => done()));
 }
 // Kinds and a count only — never a value.
 function redactionNote(r) {
@@ -51,10 +52,10 @@ function pick(obj, keys) {
     // An unreadable/invalid config can't name the aliases (a desktop `mcp__<uuid>__` would read
     // as "not ours"), so any write-suffixed MCP tool fails closed. hooks.json's matcher has
     // already narrowed the tool set; recall hooks stay best effort.
-    if (config.configInvalid && typeof event.tool_name === "string" && /^mcp__.+__/.test(event.tool_name) && WRITE_SUFFIXES.some((x) => event.tool_name.endsWith("__" + x))) {
-      const reason = "config unreadable or invalid JSON";
+    if ((config.configInvalid || config.serverNamesInvalid) && typeof event.tool_name === "string" && /^mcp__.+__/.test(event.tool_name) && WRITE_SUFFIXES.some((x) => event.tool_name.endsWith("__" + x))) {
+      const reason = config.configInvalid ? "config unreadable or invalid JSON" : "mcpServerName has no valid server name";
       appendLog(config.observability.logFile, { hook: "PreToolUse", session: event.session_id, toolUseId: event.tool_use_id, decision: "deny", reasons: [reason] });
-      emit("deny", "Blocked by automem-synapse: " + reason);
+      await emit("deny", "Blocked by automem-synapse: " + reason);
       return process.exit(0);
     }
     const m = matchWriteTool(event.tool_name, config.mcpServerNames);
@@ -78,10 +79,10 @@ function pick(obj, keys) {
     // allow (an ask without updatedInput would forward the RAW input on approval), announces
     // the redaction to the user on allow, and logs the kinds. Without redactions the output
     // is exactly what it was before #6.
-    const finish = (decision, reason, updated, redactions, fields = {}) => {
+    const finish = async (decision, reason, updated, redactions, fields = {}) => {
       const note = redactionNote(redactions);
       log({ decision, ...fields, ...(note && { redacted: redactions.kinds }) });
-      emit(decision, note ? `${reason}; ${note}` : reason,
+      await emit(decision, note ? `${reason}; ${note}` : reason,
         decision === "allow" || note ? updated : undefined,
         decision === "allow" && note ? `automem-synapse ${note} before storing` : undefined);
       return process.exit(0);
@@ -91,18 +92,18 @@ function pick(obj, keys) {
     // A known token (env/config, or tokenCommand's once a store has resolved it) counts as a secret too.
     // exemptLabels only for `updated` after our redaction ran; raw input is strict (N6).
     const scan = (v, redacted = false) => [...scanPayload(v), ...(containsToken(v, config.server.token, { exemptLabels: redacted }) ? [{ kind: "token" }] : [])];
-    const unsafeToForward = (updated, redactions) => {
+    const unsafeToForward = async (updated, redactions) => {
       const findings = [...scan(updated, redactions?.count > 0), ...(redactions?.count ? [] : scan(event.tool_input))];
       if (!findings.length) return false;
       log({ decision: "deny", reasons: [UNSAFE], findings: kindsOf(findings) });
-      emit("deny", "Blocked by automem-synapse: " + UNSAFE);
+      await emit("deny", "Blocked by automem-synapse: " + UNSAFE);
       return true;
     };
 
     // Mode "off" blocks ALL writes (store, update, delete, associate).
     if (config.writePolicy.mode === "off") {
       appendLog(config.observability.logFile, { hook: "PreToolUse", tool: suffix, ...corr, decision: "deny", reasons: ["write policy mode is off"] });
-      emit("deny", "Blocked by automem-synapse: write policy mode is off");
+      await emit("deny", "Blocked by automem-synapse: write policy mode is off");
       return process.exit(0);
     }
 
@@ -111,9 +112,9 @@ function pick(obj, keys) {
     // The raw input goes in (not toCandidate), so fields the caller omitted stay omitted.
     if (suffix === "update_memory") {
       const d = evaluateEditPolicy(event.tool_input || {}, config);
-      if (d.action === "block") { log({ decision: "deny", reasons: d.reasons, findings: kindsOf(d.findings) }); emit("deny", "Blocked by automem-synapse: " + d.reasons.join("; ")); return process.exit(0); }
+      if (d.action === "block") { log({ decision: "deny", reasons: d.reasons, findings: kindsOf(d.findings) }); await emit("deny", "Blocked by automem-synapse: " + d.reasons.join("; ")); return process.exit(0); }
       const updated = pick(d.input, EDIT_FIELDS);
-      if (unsafeToForward(updated, d.redactions)) return process.exit(0);
+      if (await unsafeToForward(updated, d.redactions)) return process.exit(0);
       if (d.action === "confirm") return finish("ask", "Confirm edit: " + d.reasons.join("; "), updated, d.redactions, { reasons: d.reasons });
       return finish("allow", "Vetted by automem-synapse (edit)", updated, d.redactions);
     }
@@ -124,7 +125,7 @@ function pick(obj, keys) {
       const findings = scan(event.tool_input ?? {});
       if (findings.length) {
         appendLog(config.observability.logFile, { hook: "PreToolUse", tool: suffix, ...corr, decision: "deny", findings: findings.map((f) => f.kind) });
-        emit("deny", `Blocked by automem-synapse: secret detected in ${suffix} payload`);
+        await emit("deny", `Blocked by automem-synapse: secret detected in ${suffix} payload`);
         return process.exit(0);
       }
       // Past here the payload is secret-clean — but that is ALL this gate checked, and
@@ -147,7 +148,7 @@ function pick(obj, keys) {
         return process.exit(0);
       }
       appendLog(config.observability.logFile, { hook: "PreToolUse", tool: suffix, ...corr, decision: "allow" });
-      emit("allow", "Vetted by automem-synapse (non-content write)");
+      await emit("allow", "Vetted by automem-synapse (non-content write)");
       return process.exit(0);
     }
 
@@ -161,7 +162,7 @@ function pick(obj, keys) {
 
     if (decision.action === "block") {
       appendLog(config.observability.logFile, { hook: "PreToolUse", tool: suffix, ...corr, decision: "deny", reasons: decision.reasons, findings: kindsOf(decision.findings) });
-      emit("deny", "Blocked by automem-synapse: " + decision.reasons.join("; "));
+      await emit("deny", "Blocked by automem-synapse: " + decision.reasons.join("; "));
       return process.exit(0);
     }
 
@@ -176,10 +177,10 @@ function pick(obj, keys) {
       metadata: { ...(n.metadata || {}), source: n.source, category: n.category, confidence: n.confidence },
     };
     const red = decision.redactions;
-    if (unsafeToForward(updated, red)) return process.exit(0);
+    if (await unsafeToForward(updated, red)) return process.exit(0);
 
-    // dedupe (network; degrade gracefully on failure)
-    if (tok) {
+    // dedupe (network; degrade gracefully on failure). No server.url: off, not a failure.
+    if (tok && config.server.url) {
       try {
         // A token failure has a fixed reason code (e.g. "backoff"); log it as such, like the recall hooks do.
         if (tok.error) throw Object.assign(new Error("token"), { tokenReason: tok.error });
@@ -191,7 +192,7 @@ function pick(obj, keys) {
         const { text } = await client.recall(decision.normalized.content, { limit: 1 });
         const hit = parseSearchResults(text, tok.token).find((r) => (r.score ?? 0) >= (config.writePolicy.dedupeMinScore ?? 0.85));
         // hit.id is "" unless it passed isSafeId: then the prompt stays generic and no dup is logged.
-        if (hit) return finish("ask", `Possible duplicate of ${hit.id ? `memory ${hit.id}` : "an existing memory"}. Update it (mcp__${m.server}__update_memory) instead, or confirm a new store.`, updated, red, hit.id ? { dup: hit.id } : {});
+        if (hit) return await finish("ask", `Possible duplicate of ${hit.id ? `memory ${hit.id}` : "an existing memory"}. Update it (mcp__${m.server}__update_memory) instead, or confirm a new store.`, updated, red, hit.id ? { dup: hit.id } : {});
       } catch (e) {
         // dedupe degrades open (local policy already passed) but the degrade is recorded, not silent.
         appendLog(config.observability.logFile, { hook: "PreToolUse", tool: suffix, ...corr, dedupe: "degraded", ...(e?.tokenReason ? { token: "command-failed", reason: e.tokenReason } : { error: classifyError(e) }) });
@@ -215,7 +216,7 @@ function pick(obj, keys) {
     // would read as a status), so it is never classified from its text: always "gate-error".
     const msg = "gate-error";
     try { appendLog(config?.observability?.logFile, { hook: "PreToolUse", tool: suffix, ...corr, decision: "deny", error: msg }); } catch { /* ignore */ }
-    try { emit("deny", "automem-synapse gate error (fail-closed): " + msg); } catch { /* ignore */ }
+    try { await emit("deny", "automem-synapse gate error (fail-closed): " + msg); } catch { /* ignore */ }
     process.exit(2);
   }
 })();

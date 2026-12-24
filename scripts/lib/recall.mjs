@@ -169,16 +169,20 @@ export async function startupRecall(client, config, section = config.startupReca
     if (r.status === "fulfilled") dedupe(parseSearchResults(r.value.text, token), all, seen);
   }
   const { text, included, overflowed } = formatMemoriesForContext(all, sc.maxBytes);
-  return { text, count: all.length, truncated: included < all.length || overflowed, ids: all.map((m) => m.id).filter(Boolean) };
+  return { text, count: all.length, truncated: included < all.length || overflowed, ids: all.slice(0, included).map((m) => m.id).filter(Boolean) };
 }
 
 export async function turnRecall(client, prompt, project, config, excludeIds = new Set(), token) {
   const tc = config.turnRecall;
   if (!tc?.enabled) return { text: "", count: 0, truncated: false, ids: [] };
-  const query = project?.projectLabel ? prompt + " " + project.projectLabel : prompt;
+  // The prompt leaves the machine here: a pasted secret is redacted first, or nothing is sent.
+  const safe = redactSecrets(prompt, token);
+  if (safe.fatal) return { text: "", count: 0, truncated: false, ids: [] };
+  const query = project?.projectLabel ? safe.text + " " + project.projectLabel : safe.text;
   const tags = project?.projectTag ? [project.projectTag.trim().toLowerCase()] : undefined;
   const rc = (project?.projectTag && config.projectOverrides?.[project.projectTag])
     ? { ...tc, ...config.projectOverrides[project.projectTag] } : tc;
+  if (!rc.enabled) return { text: "", count: 0, truncated: false, ids: [] };
   let memories = [];
   try {
     const { text } = await client.recall(query, {
@@ -188,5 +192,5 @@ export async function turnRecall(client, prompt, project, config, excludeIds = n
     memories = parseSearchResults(text, token).filter((m) => !m.id || !excludeIds.has(m.id));
   } catch { return { text: "", count: 0, truncated: false, ids: [] }; }
   const { text, included, overflowed } = formatMemoriesForContext(memories, rc.maxBytes);
-  return { text, count: memories.length, truncated: included < memories.length || overflowed, ids: memories.map((m) => m.id).filter(Boolean) };
+  return { text, count: memories.length, truncated: included < memories.length || overflowed, ids: memories.slice(0, included).map((m) => m.id).filter(Boolean) };
 }

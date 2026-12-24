@@ -90,7 +90,7 @@ function correlate(lines) {
   return { window: lines.length, allowed, confirmed, failedDownstream, unconfirmed, orphanOutcomes, uncorrelatable };
 }
 
-function tailLog(file) {
+function tailLog(file, token) {
   try {
     const lines = readTail(file).trim().split("\n").filter(Boolean)
       .map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
@@ -110,7 +110,7 @@ function tailLog(file) {
     const masked = (l) => {
       if (!l || typeof l !== "object") return l;
       const out = "error" in l ? { ...l, error: classifyError(l.error) } : { ...l };
-      if ("dup" in out && !isSafeId(out.dup)) delete out.dup;
+      if ("dup" in out && !isSafeId(out.dup, token)) delete out.dup;
       return out;
     };
     return { last: masked(last), lastFailure: masked(lastFailure), writeOutcomes: correlate(lines.slice(-CORRELATION_WINDOW)) };
@@ -142,7 +142,7 @@ function displayUrl(url) {
     const raw = h.body?.memory_count ?? h.body?.count ?? h.body?.memories;
     memoryCount = Number.isFinite(raw) ? raw : null; // numeric only: health body is server-controlled
   } catch { /* report unhealthy */ }
-  const { last, lastFailure, writeOutcomes } = tailLog(config.observability.logFile);
+  const { last, lastFailure, writeOutcomes } = tailLog(config.observability.logFile, tok.token);
   const matcher = await preToolUseMatcher();
   process.stdout.write(JSON.stringify({
     healthy, status, memoryCount,

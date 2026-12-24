@@ -246,7 +246,9 @@ test("status shows configWarnings", async () => {
   await writeFile(p, JSON.stringify({ server: { url: "https://memory.example/mcp" }, mcpServerName: ["ok", ""], observability: { logFile: join(dir, "l.log") } }));
   const j = await runStatus(p);
   assert.deepEqual(j.configWarnings, ["mcpServerName: ignored 1 invalid entry"]);
-  assert.deepEqual((await statusExact({ ...envNoConfig(), AUTOMEM_SYNAPSE_TEST_CLIENT: mockClient, AUTOMEM_API_KEY: "tok" })).configWarnings, ["server.url: not set; recall and the duplicate check are off"]);
+  const noUrl = join(dir, "no-url.json");
+  await writeFile(noUrl, "{}");
+  assert.deepEqual((await statusExact({ ...envNoConfig(), AUTOMEM_CONFIG_PATH: noUrl, AUTOMEM_SYNAPSE_TEST_CLIENT: mockClient, AUTOMEM_API_KEY: "tok" })).configWarnings, ["server.url: not set; recall and the duplicate check are off"]);
 });
 
 test("mismatch path end to end", async () => {

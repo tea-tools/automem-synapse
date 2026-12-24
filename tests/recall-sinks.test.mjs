@@ -18,7 +18,7 @@ const GHP = "ghp_" + "abcdefghijklmnopqrstuvwxyz0123";
 async function env(text, extra = {}) {
   const dir = await mkdtemp(join(tmpdir(), "amsyn-sink-"));
   const log = join(dir, "log.jsonl"), config = join(dir, "c.json");
-  await writeFile(config, JSON.stringify({ observability: { logFile: log }, ...extra }));
+  await writeFile(config, JSON.stringify({ server: { url: "https://memory.example/mcp" }, observability: { logFile: log }, ...extra }));
   return { log, env: { AUTOMEM_CONFIG_PATH: config, AUTOMEM_SYNAPSE_TEST_CLIENT: textClient, AUTOMEM_API_KEY: TOK, MOCK_RECALL_TEXT: text } };
 }
 const echo = `Found 2 memories:\n\n1. the key is ${TOK} [t] score=0.95\n   ID: ${GHP}\n2. plain memory [t] score=0.5\n   ID: safe-1`;

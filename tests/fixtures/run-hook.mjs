@@ -15,7 +15,7 @@ export async function runHook(script, input, env = {}, { merge = true, isolate =
     if (!env.AUTOMEM_CONFIG_PATH) {
       const dir = await mkdtemp(join(tmpdir(), "amsyn-run-"));
       childEnv.AUTOMEM_CONFIG_PATH = join(dir, "automem-synapse.json");
-      await writeFile(childEnv.AUTOMEM_CONFIG_PATH, JSON.stringify({ observability: { logFile: join(dir, "synapse.log") } }));
+      await writeFile(childEnv.AUTOMEM_CONFIG_PATH, JSON.stringify({ server: { url: "https://memory.example/mcp" }, observability: { logFile: join(dir, "synapse.log") } }));
     }
   }
   return new Promise((resolve) => {

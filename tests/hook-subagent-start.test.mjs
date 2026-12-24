@@ -19,7 +19,7 @@ async function cfg(extra = {}) {
   const dir = await mkdtemp(join(tmpdir(), "amsyn-sub-"));
   const log = join(dir, "log.jsonl");
   const config = join(dir, "c.json");
-  await writeFile(config, JSON.stringify({ observability: { logFile: log }, ...extra }));
+  await writeFile(config, JSON.stringify({ server: { url: "https://memory.example/mcp" }, observability: { logFile: log }, ...extra }));
   return { log, env: { AUTOMEM_CONFIG_PATH: config } };
 }
 const ev = (o = {}) => ({ session_id: randomUUID(), agent_id: "a1", agent_type: "Explore", hook_event_name: "SubagentStart", cwd: "/x", ...o });

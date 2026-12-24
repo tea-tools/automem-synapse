@@ -19,7 +19,7 @@ async function cfgEnv(cfg = {}, extra = {}) {
   const dir = await mkdtemp(join(tmpdir(), "amsyn-cfg-"));
   const logFile = join(dir, "synapse.log");
   const cfgPath = join(dir, "automem-synapse.json");
-  await writeFile(cfgPath, JSON.stringify({ observability: { logFile }, ...cfg }));
+  await writeFile(cfgPath, JSON.stringify({ server: { url: "https://memory.example/mcp" }, observability: { logFile }, ...cfg }));
   return { env: { ...base, AUTOMEM_CONFIG_PATH: cfgPath, ...extra }, logFile };
 }
 const denyCfg = { writePolicy: { secretAction: "deny" } };
@@ -109,7 +109,7 @@ test("store-path log lines carry the tool name (parity with edit/delete paths)",
   const dir = await mkdtemp(join(tmpdir(), "amsyn-log-"));
   const logFile = join(dir, "synapse.log");
   const cfgPath = join(dir, "automem-synapse.json");
-  await writeFile(cfgPath, JSON.stringify({ observability: { logFile } }));
+  await writeFile(cfgPath, JSON.stringify({ server: { url: "https://memory.example/mcp" }, observability: { logFile } }));
   const { stdout } = await run(
     { session_id: "s", tool_name: "mcp__automem__store_memory", tool_input: { content: "Chose X over Y", type: "Decision", tags: ["decision"], importance: 0.9 } },
     { ...base, AUTOMEM_CONFIG_PATH: cfgPath },
@@ -124,7 +124,7 @@ test("dedupe failure degrades to allow but is logged (not silently swallowed)", 
   const dir = await mkdtemp(join(tmpdir(), "amsyn-log-"));
   const logFile = join(dir, "synapse.log");
   const cfgPath = join(dir, "automem-synapse.json");
-  await writeFile(cfgPath, JSON.stringify({ observability: { logFile } }));
+  await writeFile(cfgPath, JSON.stringify({ server: { url: "https://memory.example/mcp" }, observability: { logFile } }));
   const { stdout } = await run(
     { session_id: "s", tool_name: "mcp__automem__store_memory", tool_input: { content: "Chose X over Y", type: "Decision", tags: ["decision"], importance: 0.9 } },
     { AUTOMEM_SYNAPSE_TEST_CLIENT: throwingClient, AUTOMEM_API_KEY: "tok", AUTOMEM_CONFIG_PATH: cfgPath },
@@ -137,7 +137,7 @@ test("dedupe failure degrades to allow but is logged (not silently swallowed)", 
 async function aliasEnv(extra = {}, cfg = {}) {
   const dir = await mkdtemp(join(tmpdir(), "amsyn-alias-"));
   const cfgPath = join(dir, "automem-synapse.json");
-  await writeFile(cfgPath, JSON.stringify({ mcpServerName: ["automem", "d9ea"], observability: { logFile: join(dir, "synapse.log") }, ...cfg }));
+  await writeFile(cfgPath, JSON.stringify({ server: { url: "https://memory.example/mcp" }, mcpServerName: ["automem", "d9ea"], observability: { logFile: join(dir, "synapse.log") }, ...cfg }));
   return { ...base, AUTOMEM_CONFIG_PATH: cfgPath, ...extra };
 }
 

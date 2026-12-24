@@ -78,7 +78,10 @@ export function loadConfig(path = defaultConfigPath()) {
   // Field names only, never values: they may be secrets or paths.
   const w = configInvalid ? ["config: unreadable or invalid JSON"] : []; // fixed text: no path, no content
   if (!cfg.server.url && !configInvalid) w.push("server.url: not set; recall and the duplicate check are off");
-  if (user.mcpServerName !== undefined && dropped) w.push(`mcpServerName: ignored ${dropped} invalid ${dropped === 1 ? "entry" : "entries"}`);
+  // Present but naming nothing: the default would leave the real server ungated, so the gate fails closed.
+  cfg.serverNamesInvalid = user.mcpServerName !== undefined && !(Array.isArray(user.mcpServerName) ? user.mcpServerName : [user.mcpServerName]).some((n) => typeof n === "string" && n.trim());
+  if (cfg.serverNamesInvalid) w.push("mcpServerName: no valid server name; memory writes are blocked");
+  else if (user.mcpServerName !== undefined && dropped) w.push(`mcpServerName: ignored ${dropped} invalid ${dropped === 1 ? "entry" : "entries"}`);
   if (Object.hasOwn(cfg.server, "tokenCommand")) {
     if (!validCommand(cfg.server.tokenCommand)) w.push("server.tokenCommand: must be a non-empty array of non-empty strings; token command will not run");
     const t = cfg.server.tokenCommandTimeoutMs;
