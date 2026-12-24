@@ -55,7 +55,8 @@ The config file is `~/.claude/automem-synapse.json`. Set `AUTOMEM_CONFIG_PATH` t
 - dropped `mcpServerName` entries (names are also trimmed), or no valid name at all
 - an invalid `server.tokenCommand` or `tokenCommandTimeoutMs`
 - an unknown `writePolicy.secretAction`
-- an unknown `writePolicy.mode`, which blocks memory writes until it's fixed
+- an unknown `writePolicy.mode`, or a `writePolicy` that isn't an object, which blocks memory writes until it's fixed
+- a `startupRecall`, `subagentRecall` or `turnRecall` that isn't an object, which turns that recall off
 
 **A missing file** means defaults. **A file that can't be read, isn't valid JSON, or isn't a JSON object** gives the warning `config: unreadable or invalid JSON`. Until it's fixed, every `mcp__<name>__store_memory`, `update_memory`, `delete_memory` and `associate_memories` call is denied, whatever the server name. Without the config, the plugin can't tell an AutoMem connector from another server with the same tool names. A `mcpServerName` that is present but holds no valid name (`[]`, `""`, a number) blocks them the same way. Leaving the setting out means `"automem"`.
 

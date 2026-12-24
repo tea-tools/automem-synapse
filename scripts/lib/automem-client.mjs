@@ -59,6 +59,7 @@ export function createAutomemClient({ url, token, timeoutMs = 7000 }) {
       initPromise = (async () => {
         const initRes = await rpc({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: "automem-synapse", version: "0.2.0" } } }, { deadline: initDeadline });
         if (initRes && initRes.error) throw new Error("MCP initialize failed"); // fixed text: a server payload could echo the token escaped
+        if (!initRes.result.protocolVersion) throw new Error("AutoMem sent an unexpected response");
         await rpc({ jsonrpc: "2.0", method: "notifications/initialized" }, { notify: true, deadline: initDeadline });
         initialized = true;
       })().catch((e) => { initPromise = null; throw e; });
@@ -82,7 +83,8 @@ export function createAutomemClient({ url, token, timeoutMs = 7000 }) {
     const resp = await rpc({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "recall_memory", arguments: args } }, { deadline });
     // A tool error's text (e.g. an auth failure echoing the bearer) must never pass as memories.
     if (resp?.result?.isError || resp?.error) throw new Error("recall_memory returned a tool error");
-    const text = resp?.result?.content?.[0]?.text || "";
+    const text = resp.result.content?.[0]?.text;
+    if (typeof text !== "string") throw new Error("AutoMem sent an unexpected response");
     return { text };
   }
 

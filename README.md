@@ -183,7 +183,7 @@ A redacted secret is replaced with a label such as `[redacted:anthropic-key]`, a
 
 If the duplicate check can't reach your server, it's skipped, and the other checks still decide.
 
-**Limits:** redaction is there to catch accidents. It recognizes common secret formats, and it isn't a guarantee. It doesn't look for personal data such as email addresses. Sensitive memories are recognized by their category and tags, not by reading the text, and an edit isn't compared with the memory it changes. To review everything yourself, use `confirm-all`. A token that comes from `tokenCommand` is recognized only in new memories, and only when the duplicate check is on and the command works.
+**Limits:** redaction is there to catch accidents. It recognizes common secret formats, and it isn't a guarantee. It doesn't look for personal data such as email addresses. Sensitive memories are recognized by their category and tags, not by reading the text, and an edit isn't compared with the memory it changes. To review every save and edit yourself, use `confirm-all`. A token that comes from `tokenCommand` is recognized only in new memories, and only when the duplicate check is on and the command works.
 
 ### Write policy
 

@@ -12,7 +12,7 @@ test("recall() is bounded by ~timeoutMs total across init + call, not per-RPC", 
       setTimeout(() => {
         res.setHeader("Mcp-Session-Id", "s");
         res.setHeader("Content-Type", "application/json");
-        res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: {} }));
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: "2025-03-26" } }));
       }, 200); // slow init eats into the budget
     } else if (msg.method === "notifications/initialized") {
       res.statusCode = 202; res.end();

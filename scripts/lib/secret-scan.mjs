@@ -8,12 +8,12 @@ const CRED_WORD = String.raw`(?:api[_-]?key|token|secret|password|passwd|credent
 const CRED_VALUE = String.raw`(?!<|your[-_]|example|placeholder|xxx|\.\.\.|\{\{|REDACTED)(?:(?=[A-Za-z0-9_\-\/+=.]*[0-9])[A-Za-z0-9_\-\/+=.]{10,}|[A-Za-z0-9_\-\/+=.]{16,})`;
 // Inside quotes (or as a whole metadata value) punctuation is allowed too, given a digit.
 // $VARS, templates and references such as op://… are not credentials.
-const QUOTED_VALUE = String.raw`(?!<|your[-_]|example|placeholder|xxx|\.\.\.|\{\{|REDACTED|\[redacted|[$%]|[a-z]+:\/\/)(?=[^\s"'\\]*[0-9])[^\s"'\\]{10,}`;
+const QUOTED_VALUE = String.raw`(?!<|your[-_]|example|placeholder|xxx|\.\.\.|\{\{|REDACTED|\[redacted|\$[({]|\$env:|\$[a-z_][a-z0-9_]*(?:["'\\]|$)|%[a-z_][a-z0-9_]*%|[a-z]+:\/\/)(?=[^\s"'\\]*[0-9])[^\s"'\\]{10,}`;
 // Shape rules start at (?<![A-Za-z0-9]) rather than \b, so Markdown's _token_ is seen.
 const SECRET_PATTERNS = [
   { kind: "private-key", regex: /-----BEGIN\s+(?:(?:RSA|EC|DSA|OPENSSH|ENCRYPTED)\s+)?PRIVATE\s+KEY-----/i },
   { kind: "bearer-token", regex: /\bBearer\s+[A-Za-z0-9._~+\/-]+=*/i },
-  { kind: "basic-auth", regex: /\bAuthorization\\?["']?\s*[:=]\s*\\?["']?Basic\s+[A-Za-z0-9+\/_-]{8,}=*/i },
+  { kind: "basic-auth", find: findBasic },
   { kind: "github-token", regex: /(?<![A-Za-z0-9])(?:gh[pousr]|github_pat)_[A-Za-z0-9_]{20,}\b/ },
   { kind: "anthropic-key", regex: /(?<![A-Za-z0-9])sk-ant-[A-Za-z0-9_-]{20,}\b/ },
   { kind: "openai-key", regex: /(?<![A-Za-z0-9])sk-(?!ant-)[A-Za-z0-9_-]{20,}\b/ },
@@ -46,6 +46,14 @@ const SECRET_PATTERNS = [
   { kind: "secret-assignment", regex: new RegExp(`(?<![A-Za-z0-9]|[A-Za-z0-9][_.-])(?:[A-Za-z0-9]+[_.-])*${CRED_WORD}\\b(?:\\\\?['"])?\\s*[:=]\\s*(?:(?:\\\\?['"])?${CRED_VALUE}|\\\\?['"]${QUOTED_VALUE})`, "i") }, // optional \ before quotes: JSON-escaped text
   { kind: "connection-string", regex: /\b(?:postgres|mysql|mongodb|redis):\/\/[^\s]+/i },
 ];
+
+// Only a value that decodes to user:password counts, so "Authorization: Basic authentication" is prose.
+function findBasic(text, from = 0) {
+  const re = /\bAuthorization\\?["']?\s*[:=]\s*\\?["']?Basic\s+([A-Za-z0-9+\/_-]+)=*/gi;
+  re.lastIndex = from;
+  for (let m; (m = re.exec(text)); ) if (Buffer.from(m[1], "base64").includes(":")) return { index: m.index, 0: m[0] };
+  return null;
+}
 
 // The JWT regex /\beyJ<seg>\.eyJ<seg>\.<seg>/ (seg = [A-Za-z0-9_-]+) restarts at every "eyJ"
 // after a "-" and rescans the run each time (quadratic on "eyJ-eyJ-…"). Every start inside one
@@ -179,7 +187,7 @@ export function redactSecrets(input, token) {
     if (p.find) {
       // Resume after the first segment, not the whole match: a JWT starting at segment 2 or 3
       // of this one would otherwise be skipped and its later segments left behind.
-      for (let m = p.find(text, 0); m; m = p.find(text, m.index + m[0].indexOf("."))) spans.push({ start: m.index, end: m.index + m[0].length, kinds: [p.kind] });
+      for (let m = p.find(text, 0); m; m = p.find(text, m.index + Math.max(1, m[0].indexOf(".")))) spans.push({ start: m.index, end: m.index + m[0].length, kinds: [p.kind] });
       continue;
     }
     if (!p.regex) continue;

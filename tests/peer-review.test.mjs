@@ -230,3 +230,40 @@ test("a reply that is not an MCP result is an error, not an empty recall", async
     await assert.rejects(createAutomemClient({ url: base + "/mcp", timeoutMs: 2000 }).recall("x"));
   });
 });
+
+test("quoted passwords starting with $ or % and short Basic logins are caught, variables and prose are not", () => {
+  const b64 = (s) => Buffer.from(s).toString("base64");
+  for (const s of ['password = "%' + 'aB3!xK9@qL5#mN7^pR"', 'password = "$' + '9aB!xK9@qL5#mN"', "Authorization: Basic " + b64("a:xyz"), "Authorization: Basic " + b64("someone:longer-pass-1")]) {
+    assert.ok(scanForSecrets(s).length, s);
+    assert.doesNotMatch(redactSecrets("x " + s + " y").text, /xK9|YTp|c29t/, s);
+  }
+  for (const s of ['password = "$DB_PASSWORD_2024"', 'password = "${DB_PASSWORD_2024}"', 'password = "$(op read item-2024)"', 'password = "%DB_PASSWORD_2024%"', 'password = "$env:DB_PASSWORD_2024"', "Authorization: Basic authentication is required", "Authorization: Basic credentials"]) {
+    assert.deepEqual(scanForSecrets(s), [], s);
+    assert.equal(redactSecrets(s).text, s);
+  }
+});
+
+test("a setting group of the wrong type turns that feature off instead of restoring its defaults", async () => {
+  for (const bad of ["off", ["off"], null, false]) {
+    const { env } = await setup({ server: URL_OK, writePolicy: bad, turnRecall: bad, startupRecall: bad, subagentRecall: bad });
+    const cfg = loadConfig(env.AUTOMEM_CONFIG_PATH);
+    assert.equal(cfg.writePolicy.mode, "off");
+    for (const k of ["turnRecall", "startupRecall", "subagentRecall"]) assert.equal(cfg[k].enabled, false, k);
+    for (const k of ["writePolicy", "turnRecall", "startupRecall", "subagentRecall"]) assert.match(cfg.configWarnings.join("\n"), new RegExp(k));
+  }
+});
+
+test("an empty MCP result is an error, not an empty recall", async () => {
+  const reply = (initResult, toolResult) => async (q, r) => {
+    let b = ""; for await (const c of q) b += c;
+    const m = JSON.parse(b);
+    r.setHeader("content-type", "application/json");
+    r.end(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: m.method === "initialize" ? initResult : toolResult }));
+  };
+  const ok = { protocolVersion: "2025-03-26" };
+  const recall = (init, tool) => withServer(reply(init, tool), (base) => createAutomemClient({ url: base + "/mcp", timeoutMs: 2000 }).recall("x"));
+  await assert.rejects(recall({}, { content: [{ type: "text", text: "Found 0 memories" }] }));
+  await assert.rejects(recall(ok, {}));
+  await assert.rejects(recall(ok, { content: [] }));
+  assert.deepEqual(await recall(ok, { content: [{ type: "text", text: "Found 0 memories" }] }), { text: "Found 0 memories" });
+});

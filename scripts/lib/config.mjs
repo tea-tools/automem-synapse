@@ -45,6 +45,8 @@ function mergeSection(def, user) {
   return { ...def, ...(user && typeof user === "object" && !Array.isArray(user) ? user : {}) };
 }
 
+const wrongType = (v) => v !== undefined && !(v && typeof v === "object" && !Array.isArray(v));
+
 export function loadConfig(path = defaultConfigPath()) {
   // A MISSING file means defaults. A present file that can't be read or isn't a JSON object
   // is flagged instead: the gate can't trust the server aliases it would have named.
@@ -92,6 +94,15 @@ export function loadConfig(path = defaultConfigPath()) {
   if (!["safe-auto", "confirm-all", "propose", "off"].includes(cfg.writePolicy.mode)) {
     cfg.writePolicy.mode = "off";
     w.push("writePolicy.mode: unknown value; memory writes are blocked");
+  }
+  // "writePolicy": "off" or "turnRecall": false means something, so don't fall back to the defaults.
+  if (wrongType(user.writePolicy)) {
+    cfg.writePolicy.mode = "off";
+    w.push("writePolicy: must be an object; memory writes are blocked");
+  }
+  for (const k of ["startupRecall", "subagentRecall", "turnRecall"]) if (wrongType(user[k])) {
+    cfg[k].enabled = false;
+    w.push(`${k}: must be an object; it is turned off`);
   }
   cfg.configWarnings = w;
   cfg.configInvalid = configInvalid;
