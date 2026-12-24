@@ -1,4 +1,4 @@
-// Compacting keeps the session ID but drops the conversation, so the list of memories
+// Compacting keeps the session ID but may drop earlier memories, so the list of memories
 // already shown must start over. The hooks run for real, each test in its own temp folder.
 import { test } from "node:test";
 import assert from "node:assert/strict";
