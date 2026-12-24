@@ -344,3 +344,18 @@ test("a recall reply must be a text block", async () => {
     r.end(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: "2025-03-26", content: [{ type: "image", text: "Found 0 memories" }] } }));
   }, (base) => assert.rejects(createAutomemClient({ url: base + "/mcp", timeoutMs: 2000 }).recall("x")));
 });
+
+test("Markdown-formatted headers are caught and prose about Bearer is left alone", () => {
+  const login = Buffer.from("a:xyz").toString("base64"), opaque = "abc123def456ghi789";
+  for (const s of [`**Authorization:** Basic ${login}`, `Authorization: Basic\n${login}`, `Bearer _Bearer ${opaque}_`, `Authorization: Bearer ${opaque}`]) {
+    const r = redactSecrets(s);
+    assert.ok(r.fatal || ![login.replace(/=+$/, ""), opaque].some((v) => r.text.includes(v)), s);
+  }
+  for (const s of ["Use _Bearer authentication_ for requests.", "Send Bearer tokens over https.", "**Authorization:** Basic auth"]) assert.equal(redactSecrets(s).text, s);
+});
+
+test("a hard length limit of 0 is kept, not replaced by the default", () => {
+  const cfg = { ...policy, behavior: { ...DEFAULTS.behavior, maxContentLength: 0 } };
+  assert.equal(evaluateWritePolicy(decision, cfg).action, "block");
+  assert.equal(evaluateEditPolicy({ memory_id: "m", content: "x" }, cfg).action, "block");
+});

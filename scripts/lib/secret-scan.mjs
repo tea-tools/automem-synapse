@@ -12,7 +12,7 @@ const QUOTED_VALUE = String.raw`(?!<|your[-_]|example|placeholder|xxx|\.\.\.|\{\
 // Shape rules start at (?<![A-Za-z0-9]) rather than \b, so Markdown's _token_ is seen.
 const SECRET_PATTERNS = [
   { kind: "private-key", regex: /-----BEGIN\s+(?:(?:RSA|EC|DSA|OPENSSH|ENCRYPTED)\s+)?PRIVATE\s+KEY-----/i },
-  { kind: "bearer-token", regex: /(?<![A-Za-z0-9])Bearer\s+[A-Za-z0-9._~+\/-]+=*/i },
+  { kind: "bearer-token", regex: /(?<![A-Za-z0-9])Bearer\s+(?!(?:auth|authentication|authorization|tokens?|scheme|headers?|credentials?)(?![A-Za-z0-9.~+\/=-]))[A-Za-z0-9._~+\/-]+=*/i }, // not the phrase "Bearer authentication"
   { kind: "basic-auth", find: findBasic },
   { kind: "github-token", regex: /(?<![A-Za-z0-9])(?:gh[pousr]|github_pat)_[A-Za-z0-9_]{20,}\b/ },
   { kind: "anthropic-key", regex: /(?<![A-Za-z0-9])sk-ant-[A-Za-z0-9_-]{20,}\b/ },
@@ -62,7 +62,7 @@ function trimUnderscores(v) { // a loop, because /_+$/ is quadratic on a long ru
   return v.slice(a, b);
 }
 function findBasic(text, from = 0) {
-  const re = /(?<![A-Za-z0-9])Authorization\\?["']?[ \t]*[:=][ \t]*\\?["']?Basic(?:[ \t]+|[ \t]*\r?\n[ \t]+)[`*]*([A-Za-z0-9+\/_-]+={0,2})/gi;
+  const re = /(?<![A-Za-z0-9])Authorization[\\"'`*_]*[ \t]*[:=][ \t\\"'`*_]*Basic(?:[ \t]+|[ \t]*\r?\n[ \t]*)[`*]*([A-Za-z0-9+\/_-]+={0,2})/gi;
   re.lastIndex = from;
   for (let m; (m = re.exec(text)); ) if (isLogin(m[1]) || isLogin(trimUnderscores(m[1]))) return { index: m.index, 0: m[0] };
   return null;
@@ -169,7 +169,7 @@ const TAIL = { '"': /(?:[^"\\]|\\[\s\S])*/y, "'": /(?:[^'\\]|\\[\s\S])*/y, bare:
 // anchor: both come from independent passes with no tail.
 const ANCHORS = [
   [new RegExp(`(?<![A-Za-z0-9]|[A-Za-z0-9][_.-])(?:[A-Za-z0-9]+[_.-])*${CRED_WORD}\\b(?:\\\\?['"])?\\s*[:=]`, "gi"), "secret-assignment"],
-  [/\bBearer\s/gi, "bearer-token"],
+  [/(?<![A-Za-z0-9])Bearer\s/gi, "bearer-token"],
 ];
 
 // All spans are computed against the ORIGINAL text, then overlapping/adjacent spans are

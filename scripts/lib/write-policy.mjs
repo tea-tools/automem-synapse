@@ -64,7 +64,7 @@ export function evaluateWritePolicy(rawInput, config) {
   const findings = [...scanForSecrets(normalized.content + "\n" + normalized.tags.join("\n") + metadataText), ...scanPayload(normalized.metadata ?? {}), ...tokenFinding(normalized, token, redactions.count > 0)];
   const mode = wp.mode || "propose";
   const preferredMax = beh.preferredContentLength || 500;
-  const hardMax = beh.maxContentLength || 2000;
+  const hardMax = beh.maxContentLength ?? 2000;
   const minImportance = Number(wp.minImportanceToWrite ?? 0.7);
 
   if (mode === "off") reasons.push("write policy mode is off");
@@ -114,7 +114,7 @@ export function evaluateEditPolicy(rawInput, config) {
   const findings = [...scanForSecrets(contentStr + "\n" + tags.join("\n") + metadataText), ...scanPayload(input.metadata ?? {}), ...tokenFinding(input, token, redactions.count > 0)];
   if (findings.length > 0 || fatal) return done("block", [wp.secretAction === "deny" ? "secret/privacy scanner found blocked content" : UNSAFE], findings);
   // Same hard length cap the store path enforces — an edit must not be a back door around it.
-  if (contentStr.length > (beh.maxContentLength || 2000)) {
+  if (contentStr.length > (beh.maxContentLength ?? 2000)) {
     return done("block", ["content exceeds hard length limit"], findings);
   }
   if (isBlockedCategory(norm, wp)) return done("block", ["category is blocked by write policy"], findings);
