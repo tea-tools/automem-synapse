@@ -88,6 +88,11 @@ export function loadConfig(path = defaultConfigPath()) {
     if (t != null && !(typeof t === "number" && Number.isFinite(t) && t > 0)) w.push("server.tokenCommandTimeoutMs: must be a positive number");
   }
   if (!["redact", "deny"].includes(cfg.writePolicy.secretAction)) w.push('writePolicy.secretAction: unknown value; using "redact"');
+  // "propose" is accepted but undocumented. An unknown mode may be a mistyped "off", so it blocks.
+  if (!["safe-auto", "confirm-all", "propose", "off"].includes(cfg.writePolicy.mode)) {
+    cfg.writePolicy.mode = "off";
+    w.push("writePolicy.mode: unknown value; memory writes are blocked");
+  }
   cfg.configWarnings = w;
   cfg.configInvalid = configInvalid;
   return cfg;

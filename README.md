@@ -165,7 +165,7 @@ Your memories, your AutoMem connection and the token variable stay as they are. 
 
 | Command | What it does |
 |---|---|
-| `/automem-status` | Shows the connection, active settings, config problems, and whether recent saves, edits, links and deletes went through |
+| `/automem-status` | Shows the connection, active settings, config problems, and whether Claude Code reported recent memory writes as successful |
 | `/automem-recall <query>` | Runs a recall by hand, to see what AutoMem returns |
 
 ---
@@ -181,9 +181,9 @@ Your memories, your AutoMem connection and the token variable stay as they are. 
 
 A redacted secret is replaced with a label such as `[redacted:anthropic-key]`, and you're told what kind was found. If a secret can't be redacted safely, the memory isn't saved. To block the whole memory whenever a secret is found, set `"secretAction": "deny"`.
 
-If the duplicate check can't reach your server, the memory is still allowed, because the other checks have already passed.
+If the duplicate check can't reach your server, it's skipped, and the other checks still decide.
 
-**Limits:** redaction is there to catch accidents. It recognizes common secret formats, and it isn't a guarantee. It doesn't look for personal data such as email addresses. Sensitive memories are recognized by their category and tags, not by reading the text, and an edit isn't compared with the memory it changes. To review everything yourself, use `confirm-all`. A token that comes from `tokenCommand` is recognized in new memories, but not in edits.
+**Limits:** redaction is there to catch accidents. It recognizes common secret formats, and it isn't a guarantee. It doesn't look for personal data such as email addresses. Sensitive memories are recognized by their category and tags, not by reading the text, and an edit isn't compared with the memory it changes. To review everything yourself, use `confirm-all`. A token that comes from `tokenCommand` is recognized only in new memories, and only when the duplicate check is on and the command works.
 
 ### Write policy
 

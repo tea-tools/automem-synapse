@@ -7,10 +7,13 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { execFile } from "node:child_process";
+import { createServer } from "node:http";
+import { detectProject } from "../scripts/lib/project-detect.mjs";
+import { createAutomemClient } from "../scripts/lib/automem-client.mjs";
 import { runHook, expectOk } from "./fixtures/run-hook.mjs";
 import { evaluateWritePolicy, evaluateEditPolicy } from "../scripts/lib/write-policy.mjs";
-import { DEFAULTS } from "../scripts/lib/config.mjs";
-import { scanForSecrets, redactSecrets } from "../scripts/lib/secret-scan.mjs";
+import { DEFAULTS, loadConfig } from "../scripts/lib/config.mjs";
+import { scanForSecrets, redactSecrets, redactDeep } from "../scripts/lib/secret-scan.mjs";
 import { startupRecall, turnRecall } from "../scripts/lib/recall.mjs";
 
 const script = (n) => fileURLToPath(new URL(`../scripts/${n}.mjs`, import.meta.url));
@@ -148,4 +151,82 @@ test("the client introduces itself with the released version", async () => {
   const { version } = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
   const source = await readFile(new URL("../scripts/lib/automem-client.mjs", import.meta.url), "utf8");
   assert.ok(source.includes(`name: "automem-synapse", version: "${version}"`));
+});
+
+test("the folder decides the project, and a switched-off project always wins", () => {
+  const cfg = { projectDetection: { public: "project:public", secret: "project:secret" }, projectOverrides: { "project:secret": { enabled: false } } };
+  assert.equal(detectProject("/work/secret", "compare public data", cfg).projectTag, "project:secret");
+  assert.equal(detectProject("/work/public", "about secret", cfg).projectTag, "project:secret");
+  assert.equal(detectProject("/work/secret", "public", { projectDetection: cfg.projectDetection }).projectTag, "project:secret");
+});
+
+test("tags that are not a list of text are refused, not split into letters", () => {
+  for (const tags of ["secret", "private", { a: 1 }, [["private"]]]) {
+    assert.equal(evaluateWritePolicy({ ...decision, tags }, policy).action, "block", JSON.stringify(tags));
+    assert.equal(evaluateEditPolicy({ memory_id: "m", tags }, policy).action, "block", JSON.stringify(tags));
+  }
+});
+
+test("credentials in Markdown, Basic auth headers and quoted passwords are redacted", () => {
+  const b64 = "dXNlcjpw" + "YXNzd29yZDEyMzQ1Ng==";
+  const pw = "A!bcd123" + "45678901234";
+  const jwt = "eyJhbGciOiJI." + "eyJzdWIiOiIx.abcDEF123";
+  const aws = "AKIA" + "ABCDEFGHIJKLMNOP";
+  for (const [text, leak] of [[`_${PAT}_`, PAT.slice(0, 30)], [`Authorization: Basic ${b64}`, b64], [`password="${pw}" next`, pw], [`_${jwt}_`, "eyJzdWIi"], [`_${aws}_`, aws]]) {
+    const r = redactSecrets(text);
+    assert.equal(r.text.includes(leak), false, r.text);
+    assert.equal(r.fatal, null);
+    assert.ok(scanForSecrets(text).length > 0);
+  }
+  assert.equal(redactDeep({ password: pw }, { kinds: [], count: 0 }).password, "[redacted:secret-assignment]");
+  for (const ok of ['password = "$DB_PASSWORD_1"', 'token: "${AUTOMEM_TOKEN_2}"', 'secret: "op://Vault/Item1/field"', "Basic internationalization of the app", 'password: "see the docs, page 12"'])
+    assert.deepEqual(scanForSecrets(ok), [], ok);
+});
+
+test("an approved, redacted save keeps the sensitive category that caused the question", async () => {
+  const { env } = await setup({ server: URL_OK });
+  const r = await runHook(script("pre-tool-use"), store({ ...decision, content: `Chose X; key ${PAT}`, metadata: { category: "private" } }), env);
+  const out = JSON.parse(r.stdout).hookSpecificOutput;
+  assert.equal(out.permissionDecision, "ask");
+  assert.equal(out.updatedInput.metadata.category, "private");
+});
+
+test("a save you are asked about cannot exceed the length limit through spaces", async () => {
+  const { env } = await setup({ server: URL_OK });
+  const r = await runHook(script("pre-tool-use"), store({ content: `a${" ".repeat(3000)}b`, type: "Preference" }), env);
+  const out = JSON.parse(r.stdout).hookSpecificOutput;
+  assert.equal(out.permissionDecision, "deny");
+  assert.match(out.permissionDecisionReason, /length limit/);
+});
+
+test("an unknown write mode blocks writes and is reported", async () => {
+  const { env } = await setup({ server: URL_OK, writePolicy: { mode: "off " } });
+  for (const [tool, input] of [["update_memory", { memory_id: "m", content: "x" }], ["associate_memories", { memory1_id: "a", memory2_id: "b" }]]) {
+    const r = await runHook(script("pre-tool-use"), store(input, `mcp__automem__${tool}`), env);
+    assert.equal(JSON.parse(r.stdout).hookSpecificOutput.permissionDecision, "deny", tool);
+  }
+  assert.match(loadConfig(env.AUTOMEM_CONFIG_PATH).configWarnings.join(), /writePolicy\.mode/);
+});
+
+async function withServer(handler, fn) {
+  const srv = createServer(handler);
+  await new Promise((ok) => srv.listen(0, "127.0.0.1", ok));
+  try { return await fn(`http://127.0.0.1:${srv.address().port}`); } finally { srv.closeAllConnections(); srv.close(); }
+}
+
+test("the client never follows a redirect to another server", async () => {
+  const seen = [];
+  await withServer((q, r) => { seen.push(q.url); r.end("{}"); }, (other) =>
+    withServer((q, r) => { r.writeHead(307, { Location: other + q.url }); r.end(); }, async (base) => {
+      const c = createAutomemClient({ url: base + "/mcp", token: "t", timeoutMs: 2000 });
+      await assert.rejects(c.recall("private text"));
+      assert.equal((await c.health()).ok, false);
+    }));
+  assert.deepEqual(seen, []);
+});
+
+test("a reply that is not an MCP result is an error, not an empty recall", async () => {
+  await withServer((q, r) => { r.setHeader("content-type", "text/html"); r.end("<html>"); }, async (base) => {
+    await assert.rejects(createAutomemClient({ url: base + "/mcp", timeoutMs: 2000 }).recall("x"));
+  });
 });

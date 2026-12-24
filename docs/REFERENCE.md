@@ -26,8 +26,8 @@ The config file is `~/.claude/automem-synapse.json`. Set `AUTOMEM_CONFIG_PATH` t
 | `startupRecall` | Queries, tags, byte budget, and timeout for session-start recall |
 | `subagentRecall` | Recall for subagents: `enabled` (`true`), `queries` (the three `startupRecall` queries), `tags` (`[]`), `tagMode` (`"any"`), `limit` (`3`), `maxBytes` (`2000`), `timeoutMs` (`7000`). See [Subagent recall](#subagent-recall) |
 | `turnRecall` | Per-prompt recall: limits, memory types, relation/entity expansion, timeout |
-| `projectDetection` | Map a piece of text to a project tag. If the text appears anywhere in the folder path or your prompt, per-turn recall is limited to that tag, e.g. `{ "my-app": "project:my-app" }` |
-| `projectOverrides` | Per-turn recall settings for one project, keyed by its tag, e.g. `{ "project:my-app": { "limit": 10 } }`. `"enabled": false` stops prompts for that project from being sent. `timeoutMs` can't be set per project |
+| `projectDetection` | Map a piece of text to a project tag. If the text appears in the folder path, or else in your prompt, per-turn recall is limited to that tag, e.g. `{ "my-app": "project:my-app" }` |
+| `projectOverrides` | Per-turn recall settings for one project, keyed by its tag, e.g. `{ "project:my-app": { "limit": 10 } }`. `"enabled": false` stops a prompt from being sent when its folder or text matches that project, even if another project matches too. `timeoutMs` can't be set per project |
 | `writePolicy` | Write mode, auto/confirm/blocked categories, importance threshold, dedupe |
 | `writePolicy.secretAction` | What the gate does with a secret in a memory write (default `"redact"`): `"redact"` replaces each secret with `[redacted:<kind>]` and stores the rest; `"deny"` blocks the whole write. Under both, the whole-payload scan and the `delete_memory`/`associate_memories` ID scans still deny, so `"deny"` is stricter than the pre-redaction gate, not identical to it |
 | `behavior` | Content-length limits: `preferredContentLength` (default `500`, an advisory only) and `maxContentLength` (default `2000`, a hard block) |
@@ -38,7 +38,7 @@ The config file is `~/.claude/automem-synapse.json`. Set `AUTOMEM_CONFIG_PATH` t
 
 `server.tokenCommand` is an argument list for a program whose output is the token.
 
-- **Resolution order:** the `tokenEnv` env var, then `tokenCommand`. When the `tokenCommand` key is present, a plaintext `server.token` is ignored. When there is no `tokenCommand` key, nothing changes: env var, then `server.token`, and with neither, recall stays off and dedupe runs anonymously, as before.
+- **Resolution order:** the `tokenEnv` env var, then `tokenCommand`. When the `tokenCommand` key is present, a plaintext `server.token` is ignored. When there is no `tokenCommand` key, nothing changes: env var, then `server.token`, and with neither, automatic recall is off. `/automem-recall` and the duplicate check can still send text to your server without a token.
 - **1Password asks once.** The first time `op` runs from a new app, 1Password shows an approval prompt, and that call can take about 30 s while it waits. After you approve, a call takes about 1–2 s.
 - **An argument list, not a shell string.** The command runs without a shell (no pipes, `~`, or `$VARS`), so use absolute paths.
 - **Limits:** it must finish within `tokenCommandTimeoutMs` (default `5000`), and always before the hook's own timeout. Stdout and stderr are each capped at 8 KB, and more on either counts as a failure. The output must be a single line of token characters (letters, digits, `._~+/=-`).
@@ -55,6 +55,7 @@ The config file is `~/.claude/automem-synapse.json`. Set `AUTOMEM_CONFIG_PATH` t
 - dropped `mcpServerName` entries (names are also trimmed), or no valid name at all
 - an invalid `server.tokenCommand` or `tokenCommandTimeoutMs`
 - an unknown `writePolicy.secretAction`
+- an unknown `writePolicy.mode`, which blocks memory writes until it's fixed
 
 **A missing file** means defaults. **A file that can't be read, isn't valid JSON, or isn't a JSON object** gives the warning `config: unreadable or invalid JSON`. Until it's fixed, every `mcp__<name>__store_memory`, `update_memory`, `delete_memory` and `associate_memories` call is denied, whatever the server name. Without the config, the plugin can't tell an AutoMem connector from another server with the same tool names. A `mcpServerName` that is present but holds no valid name (`[]`, `""`, a number) blocks them the same way. Leaving the setting out means `"automem"`.
 
@@ -91,7 +92,7 @@ With `writePolicy.secretAction: "redact"` (the default), secrets in the content,
 - **Quoted values** are redacted through the closing quote. An escaped quote (`\"`) doesn't end the value, and with no closing quote it's redacted to the end of the text.
 - **JSON-escaped assignments** (`\"password\":\"…\"`) are detected too.
 - **Metadata pairs** such as `{"db_password": "S3cr3t…"}` keep the key, and the value becomes `[redacted:secret-assignment]`.
-- **Your AutoMem token** becomes `[redacted:token]` wherever the plugin knows it. A token from an environment variable or the config is always known. A `tokenCommand` token is known only for `store_memory` with `dedupeBeforeWrite` on, which is the default.
+- **Your AutoMem token** becomes `[redacted:token]` wherever the plugin knows it. A token from an environment variable or the config is always known. A `tokenCommand` token is known only for `store_memory`, when `dedupeBeforeWrite` is on (the default) and the command works.
 - **You're told** the number and kinds of secrets. Values are never shown or logged. The duplicate check uses the redacted text.
 
 ## How a memory is rated
@@ -126,13 +127,14 @@ These are denied under both `"redact"` and `"deny"`:
 
 With `"deny"`, any secret in a save or edit also denies it.
 
-The duplicate check is the exception. It runs after everything else has passed, so if it fails, the write goes ahead and the log records `dedupe: "degraded"` with the reason.
+The duplicate check is the exception. If it fails, the other checks still decide, including whether you're asked, and the log records `dedupe: "degraded"` with the reason.
 
 If the matched memory's ID isn't safe to show, the prompt says "possible duplicate of an existing memory" without the ID.
 
 ## Log and status
 
 - The log holds decisions, outcomes, timings and byte counts. It never holds memory content.
+- `/automem-status` checks your server's `/health` address, next to `/mcp`. The plugin doesn't follow redirects, so `server.url` must be the final address.
 - Errors are logged only as `timeout`, `http-<status>`, `network`, `other`, or `gate-error` (a failure inside the plugin's own check). `/automem-status` applies the same rule to older log lines.
 - `serverUrl` in the status output is only the address's origin, such as `https://your-server`, or `<invalid url>` when it's missing or malformed.
 - `memoryCount` is a number, or `null` if the server doesn't report one.

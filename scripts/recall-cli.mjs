@@ -10,7 +10,7 @@ import { classifyError } from "./lib/error-class.mjs";
   if (!query) { process.stdout.write("Usage: recall-cli <query>\n"); return; }
   const config = loadConfig();
   if (config.configInvalid) { process.stdout.write("Recall is off: the automem-synapse config can't be read or is invalid JSON\n"); return; }
-  if (!config.server.url) { process.stdout.write("Recall is off: set server.url in ~/.claude/automem-synapse.json\n"); return; }
+  if (!config.server.url) { process.stdout.write("Recall is off: set server.url in your automem-synapse config file\n"); return; }
   try {
     // shortcut: no host timeout applies to the CLI; mirrors status.mjs's 10 s budget.
     const tok = await resolveToken(config.server, hookDeadline(10));

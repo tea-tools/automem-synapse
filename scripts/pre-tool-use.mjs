@@ -81,6 +81,13 @@ function pick(obj, keys) {
     // is exactly what it was before #6.
     const finish = async (decision, reason, updated, redactions, fields = {}) => {
       const note = redactionNote(redactions);
+      // Without a redaction an approved save is stored as written, so the limit applies to that text.
+      if (decision === "ask" && !note && String(event.tool_input?.content ?? "").length > (config.behavior.maxContentLength || 2000)) {
+        const reason = "content exceeds hard length limit";
+        log({ decision: "deny", reasons: [reason] });
+        await emit("deny", "Blocked by automem-synapse: " + reason);
+        return process.exit(0);
+      }
       log({ decision, ...fields, ...(note && { redacted: redactions.kinds }) });
       await emit(decision, note ? `${reason}; ${note}` : reason,
         decision === "allow" || note ? updated : undefined,

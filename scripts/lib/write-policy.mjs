@@ -1,6 +1,9 @@
 // Ported/adapted from pi-automem-bridge/src/write-policy.ts
 import { scanForSecrets, scanPayload, redactDeep, containsToken } from "./secret-scan.mjs";
 
+// A string would be spread into letters, which hides a restrictive tag.
+const badTags = (tags) => tags != null && !(Array.isArray(tags) && tags.every((t) => typeof t === "string"));
+const BAD_TAGS = "tags must be a list of text values";
 const VALID_TYPES = new Set(["Decision", "Pattern", "Preference", "Style", "Habit", "Insight", "Context"]);
 
 export function normalizeCandidate(input, config) {
@@ -10,6 +13,12 @@ export function normalizeCandidate(input, config) {
     ...(input.tags || []),
   ].map((t) => String(t).trim().toLowerCase()).filter(Boolean)));
 
+  // A restrictive metadata category replaces a milder one, so the saved copy keeps it.
+  const listed = (cat, list) => matchesCategory({ category: cat, tags: [] }, list);
+  const metaCategories = [input.metadata?.category].flat(Infinity);
+  const category = [wp.blockedCategories, wp.confirmCategories].map((list) =>
+    [input.category, ...metaCategories].find((x) => listed(x, list))).find(Boolean) ?? input.category;
+
   return {
     content: String(input.content || "").replace(/\s+/g, " ").trim(),
     type: input.type,
@@ -17,7 +26,7 @@ export function normalizeCandidate(input, config) {
     importance: clampNumber(input.importance, 0, 1, defaultImportanceForType(input.type)),
     confidence: clampNumber(input.confidence, 0, 1, 0.9),
     source: input.source || wp.defaultSource || "claude-code-session",
-    category: (input.category || inferCategory(input.type, tags)).trim().toLowerCase(),
+    category: (category || inferCategory(input.type, tags)).trim().toLowerCase(),
     metadata: input.metadata,
   };
 }
@@ -42,7 +51,8 @@ export function evaluateWritePolicy(rawInput, config) {
   const wp = config.writePolicy || {};
   const beh = config.behavior || {};
   const token = config.server?.token;
-  const { input, redactions, fatal } = redactCandidate(rawInput, wp, token);
+  const invalidTags = badTags(rawInput.tags);
+  const { input, redactions, fatal } = redactCandidate(invalidTags ? { ...rawInput, tags: [] } : rawInput, wp, token);
   const normalized = normalizeCandidate(input, config);
   const reasons = [];
 
@@ -58,6 +68,7 @@ export function evaluateWritePolicy(rawInput, config) {
   const minImportance = Number(wp.minImportanceToWrite ?? 0.7);
 
   if (mode === "off") reasons.push("write policy mode is off");
+  if (invalidTags) reasons.push(BAD_TAGS);
   if (!normalized.content) reasons.push("content is empty");
   if (!VALID_TYPES.has(normalized.type)) reasons.push("invalid memory type");
   if (normalized.content.length > hardMax) reasons.push("content exceeds hard length limit");
@@ -87,6 +98,7 @@ export function evaluateEditPolicy(rawInput, config) {
   const wp = config.writePolicy || {};
   const beh = config.behavior || {};
   if (wp.mode === "off") return { action: "block", reasons: ["write policy mode is off"], findings: [], redactions: { kinds: [], count: 0 } };
+  if (badTags(rawInput.tags)) return { action: "block", reasons: [BAD_TAGS], findings: [], redactions: { kinds: [], count: 0 } };
   const token = config.server?.token;
   const { input, redactions, fatal } = redactCandidate(rawInput, wp, token);
   const done = (action, reasons, findings) => ({ action, reasons, findings, input, redactions });

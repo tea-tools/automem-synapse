@@ -6,17 +6,22 @@
 // The two halves of the secret-assignment rule, shared with isCredentialPair (key/value pairs).
 const CRED_WORD = String.raw`(?:api[_-]?key|token|secret|password|passwd|credential)s?`;
 const CRED_VALUE = String.raw`(?!<|your[-_]|example|placeholder|xxx|\.\.\.|\{\{|REDACTED)(?:(?=[A-Za-z0-9_\-\/+=.]*[0-9])[A-Za-z0-9_\-\/+=.]{10,}|[A-Za-z0-9_\-\/+=.]{16,})`;
+// Inside quotes (or as a whole metadata value) punctuation is allowed too, given a digit.
+// $VARS, templates and references such as op://… are not credentials.
+const QUOTED_VALUE = String.raw`(?!<|your[-_]|example|placeholder|xxx|\.\.\.|\{\{|REDACTED|\[redacted|[$%]|[a-z]+:\/\/)(?=[^\s"'\\]*[0-9])[^\s"'\\]{10,}`;
+// Shape rules start at (?<![A-Za-z0-9]) rather than \b, so Markdown's _token_ is seen.
 const SECRET_PATTERNS = [
   { kind: "private-key", regex: /-----BEGIN\s+(?:(?:RSA|EC|DSA|OPENSSH|ENCRYPTED)\s+)?PRIVATE\s+KEY-----/i },
   { kind: "bearer-token", regex: /\bBearer\s+[A-Za-z0-9._~+\/-]+=*/i },
-  { kind: "github-token", regex: /\b(?:gh[pousr]|github_pat)_[A-Za-z0-9_]{20,}\b/ },
-  { kind: "anthropic-key", regex: /\bsk-ant-[A-Za-z0-9_-]{20,}\b/ },
-  { kind: "openai-key", regex: /\bsk-(?!ant-)[A-Za-z0-9_-]{20,}\b/ },
-  { kind: "stripe-key", regex: /\b[sr]k_live_[A-Za-z0-9]{16,}\b/ },
-  { kind: "aws-access-key", regex: /\bAKIA[0-9A-Z]{16}\b/ },
-  { kind: "google-api-key", regex: /\bAIza[0-9A-Za-z_-]{35}/ },
-  { kind: "slack-token", regex: /\bxox[baprs]-[A-Za-z0-9-]{10,}/ },
-  { kind: "jwt", find: findJwt }, // same matches as /\beyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/, linear
+  { kind: "basic-auth", regex: /\bAuthorization\\?["']?\s*[:=]\s*\\?["']?Basic\s+[A-Za-z0-9+\/_-]{8,}=*/i },
+  { kind: "github-token", regex: /(?<![A-Za-z0-9])(?:gh[pousr]|github_pat)_[A-Za-z0-9_]{20,}\b/ },
+  { kind: "anthropic-key", regex: /(?<![A-Za-z0-9])sk-ant-[A-Za-z0-9_-]{20,}\b/ },
+  { kind: "openai-key", regex: /(?<![A-Za-z0-9])sk-(?!ant-)[A-Za-z0-9_-]{20,}\b/ },
+  { kind: "stripe-key", regex: /(?<![A-Za-z0-9])[sr]k_live_[A-Za-z0-9]{16,}(?![A-Za-z0-9])/ },
+  { kind: "aws-access-key", regex: /(?<![A-Za-z0-9])AKIA[0-9A-Z]{16}(?![A-Za-z0-9])/ },
+  { kind: "google-api-key", regex: /(?<![A-Za-z0-9])AIza[0-9A-Za-z_-]{35}/ },
+  { kind: "slack-token", regex: /(?<![A-Za-z0-9])xox[baprs]-[A-Za-z0-9-]{10,}/ },
+  { kind: "jwt", find: findJwt }, // same matches as /(?<![A-Za-z0-9])eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/, linear
   // Catch-all for credential formats the specific rules above don't know. It is the
   // only rule keyed on the *word* rather than the value's shape, so it is the only one
   // that can fire on ordinary prose — and this plugin stores memories ABOUT engineering,
@@ -38,7 +43,7 @@ const SECRET_PATTERNS = [
   // Trade accepted: a short, all-lowercase, dictionary-word credential is no longer caught
   // HERE. The 11 shape-based rules above still catch every known token format regardless of
   // assignment syntax, and a test asserts that explicitly.
-  { kind: "secret-assignment", regex: new RegExp(`(?<![A-Za-z0-9]|[A-Za-z0-9][_.-])(?:[A-Za-z0-9]+[_.-])*${CRED_WORD}\\b(?:\\\\?['"])?\\s*[:=]\\s*(?:\\\\?['"])?${CRED_VALUE}`, "i") }, // optional \ before quotes: JSON-escaped text
+  { kind: "secret-assignment", regex: new RegExp(`(?<![A-Za-z0-9]|[A-Za-z0-9][_.-])(?:[A-Za-z0-9]+[_.-])*${CRED_WORD}\\b(?:\\\\?['"])?\\s*[:=]\\s*(?:(?:\\\\?['"])?${CRED_VALUE}|\\\\?['"]${QUOTED_VALUE})`, "i") }, // optional \ before quotes: JSON-escaped text
   { kind: "connection-string", regex: /\b(?:postgres|mysql|mongodb|redis):\/\/[^\s]+/i },
 ];
 
@@ -52,8 +57,8 @@ function findJwt(text, from = 0) {
   let r;
   while ((r = RUN.exec(text))) {
     const run = r[0], runEnd = r.index + run.length;
-    // \b before "eyJ": at the run's start (preceded by a non-word char) or right after "-".
-    const off = run.startsWith("eyJ") ? 0 : run.indexOf("-eyJ") + 1;
+    // \b before "eyJ": at the run's start (preceded by a non-word char) or right after "-" or "_".
+    const off = run.startsWith("eyJ") ? 0 : run.search(/[-_]eyJ/) + 1;
     if (off > 0 || run.startsWith("eyJ")) {
       const start = r.index + off;
       if (runEnd - start >= 4 && text.startsWith(".eyJ", runEnd)) {
@@ -230,7 +235,7 @@ export function redactSecrets(input, token) {
 // the key holds a credential word as a whole word (camelCase split, so "apiKey" counts) and
 // the value passes the same value test as the secret-assignment rule.
 const KEY_WORD = new RegExp(`(?:^|[^a-z0-9])${CRED_WORD}(?:$|[^a-z0-9])`);
-const VALUE_START = new RegExp(`^['"]?${CRED_VALUE}`, "i");
+const VALUE_START = new RegExp(`^(?:['"]?${CRED_VALUE}|${QUOTED_VALUE}$)`, "i");
 export function isCredentialPair(key, value) {
   return typeof value === "string" && KEY_WORD.test(String(key).replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase()) && VALUE_START.test(value);
 }

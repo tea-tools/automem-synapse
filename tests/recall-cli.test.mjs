@@ -106,5 +106,5 @@ test("recall-cli without server.url says what to set and makes no request", asyn
   const env = { ...process.env, AUTOMEM_CONFIG_PATH: "C:/nonexistent/automem-synapse.json", AUTOMEM_API_KEY: "tok" };
   delete env.AUTOMEM_SYNAPSE_TEST_CLIENT;
   const stdout = await new Promise((res, rej) => execFile(process.execPath, [cli, "x"], { env }, (e, so) => (e ? rej(e) : res(so))));
-  assert.equal(stdout, "Recall is off: set server.url in ~/.claude/automem-synapse.json\n");
+  assert.equal(stdout, "Recall is off: set server.url in your automem-synapse config file\n");
 });

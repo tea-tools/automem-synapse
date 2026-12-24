@@ -361,7 +361,7 @@ test("N3: a JWT right after '-' is caught again", () => {
   assert.ok(hasSecrets(jwt));
   assert.equal(redactSecrets(jwt).text, "-[redacted:jwt]");
   assert.ok(hasSecrets("a_b eyJhbGciOiJIUzI1NiJ9." + "eyJzdWIiOiIxMjMifQ.abc123"));
-  assert.equal(hasSecrets("x_eyJhbGciOiJIUzI1NiJ9." + "eyJzdWIiOiIxMjMifQ.abc123"), false, "\\b semantics: no start after a word char");
+  assert.equal(hasSecrets("x_eyJhbGciOiJIUzI1NiJ9." + "eyJzdWIiOiIxMjMifQ.abc123"), true, "an underscore may be Markdown");
   assert.ok(hasSecrets("eyJ-eyJa.eyJb." + "c"), "a later start in the same run");
 });
 
