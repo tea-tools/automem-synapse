@@ -347,7 +347,7 @@ test("a recall reply must be a text block", async () => {
 
 test("Markdown-formatted headers are caught and prose about Bearer is left alone", () => {
   const login = Buffer.from("a:xyz").toString("base64"), opaque = "abc123def456ghi789";
-  for (const s of [`**Authorization:** Basic ${login}`, `Authorization: Basic\n${login}`, `Bearer _Bearer ${opaque}_`, `Authorization: Bearer ${opaque}`, `Bearer token_${opaque}`, `Bearer token.${opaque}`, `Bearer auth-${opaque}`]) {
+  for (const s of [`**Authorization:** Basic ${login}`, `Authorization: Basic\n${login}`, `Bearer _Bearer ${opaque}_`, `Authorization: Bearer ${opaque}`, `Bearer token_${opaque}`, `Bearer token.${opaque}`, `Bearer token._${opaque}`, `Bearer token_.${opaque}`, `Bearer auth__..${opaque}`, `Bearer auth-${opaque}`]) {
     const r = redactSecrets(s);
     assert.ok(r.fatal || ![login.replace(/=+$/, ""), opaque].some((v) => r.text.includes(v)), s);
   }
