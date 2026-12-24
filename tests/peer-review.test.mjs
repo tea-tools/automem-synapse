@@ -347,11 +347,11 @@ test("a recall reply must be a text block", async () => {
 
 test("Markdown-formatted headers are caught and prose about Bearer is left alone", () => {
   const login = Buffer.from("a:xyz").toString("base64"), opaque = "abc123def456ghi789";
-  for (const s of [`**Authorization:** Basic ${login}`, `Authorization: Basic\n${login}`, `Bearer _Bearer ${opaque}_`, `Authorization: Bearer ${opaque}`, `Bearer token_${opaque}`, `Bearer auth-${opaque}`]) {
+  for (const s of [`**Authorization:** Basic ${login}`, `Authorization: Basic\n${login}`, `Bearer _Bearer ${opaque}_`, `Authorization: Bearer ${opaque}`, `Bearer token_${opaque}`, `Bearer token.${opaque}`, `Bearer auth-${opaque}`]) {
     const r = redactSecrets(s);
     assert.ok(r.fatal || ![login.replace(/=+$/, ""), opaque].some((v) => r.text.includes(v)), s);
   }
-  for (const s of ["Use _Bearer authentication_ for requests.", "Send Bearer tokens over https.", "**Authorization:** Basic auth"]) assert.equal(redactSecrets(s).text, s);
+  for (const s of ["Use _Bearer authentication_ for requests.", "Use _Bearer authentication_.", "Use Bearer tokens.", "Send Bearer tokens over https.", "**Authorization:** Basic auth"]) assert.equal(redactSecrets(s).text, s);
 });
 
 test("a hard length limit of 0 is kept, not replaced by the default", () => {

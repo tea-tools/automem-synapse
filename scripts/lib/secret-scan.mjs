@@ -12,7 +12,7 @@ const QUOTED_VALUE = String.raw`(?!<|your[-_]|example|placeholder|xxx|\.\.\.|\{\
 // Shape rules start at (?<![A-Za-z0-9]) rather than \b, so Markdown's _token_ is seen.
 const SECRET_PATTERNS = [
   { kind: "private-key", regex: /-----BEGIN\s+(?:(?:RSA|EC|DSA|OPENSSH|ENCRYPTED)\s+)?PRIVATE\s+KEY-----/i },
-  { kind: "bearer-token", regex: /(?<![A-Za-z0-9])Bearer\s+(?!(?:auth|authentication|authorization|tokens?|scheme|headers?|credentials?)(?!_*[A-Za-z0-9.~+\/=-]))[A-Za-z0-9._~+\/-]+=*/i }, // not the phrase "Bearer authentication"
+  { kind: "bearer-token", regex: /(?<![A-Za-z0-9])Bearer\s+(?!(?:auth|authentication|authorization|tokens?|scheme|headers?|credentials?)(?!_*\.?[A-Za-z0-9~+\/=-]))[A-Za-z0-9._~+\/-]+=*/i }, // not the phrase "Bearer authentication"
   { kind: "basic-auth", find: findBasic },
   { kind: "github-token", regex: /(?<![A-Za-z0-9])(?:gh[pousr]|github_pat)_[A-Za-z0-9_]{20,}\b/ },
   { kind: "anthropic-key", regex: /(?<![A-Za-z0-9])sk-ant-[A-Za-z0-9_-]{20,}\b/ },
