@@ -19,8 +19,8 @@ A Claude Code plugin that recalls your AutoMem memories automatically: when a se
 
 Claude Code can call AutoMem's tools, but it often won't unless you ask. automem-synapse does it for you:
 
-- **Startup recall** — your working style, environment and active projects are added to the conversation when a session starts.
-- **Per-turn recall** — memories related to your prompt are added before Claude answers.
+- **Startup recall** — when a session starts, Claude gets what you've saved about your working style, environment and active projects.
+- **Per-turn recall** — each time you send a prompt, Claude gets the saved memories related to it before it answers.
 - **Subagent recall** — subagents start with an empty context, so they get a small recall of their own.
 - **Checks before saving** — secrets are redacted, likely duplicates are flagged, and memories labeled personal, financial, private or identity need your OK. If the secret or policy check breaks, the memory isn't saved.
 - **Corrections keep their history** — the included skill tells Claude to link an outdated memory to its replacement instead of overwriting it.
