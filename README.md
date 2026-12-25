@@ -15,6 +15,25 @@ A Claude Code plugin that recalls your AutoMem memories automatically: when a se
 
 ---
 
+## Have Claude install it
+
+Check the [Requirements](#requirements) first. Then paste this into Claude Code:
+
+```text
+Install the automem-synapse plugin for me. Read the README at https://github.com/tea-tools/automem-synapse and follow its Requirements and Setup sections.
+
+- Before installing, tell me what the plugin sends to my server.
+- Ask me for my AutoMem web address (it ends in /mcp, with nothing after it), and whether I use the terminal or the desktop app.
+- Never ask for my token, and don't read or print it. Show me how to store it myself without leaving it in my shell history. For the desktop app on a Mac, use tokenCommand.
+- If I already have a config file, keep my settings. Ask before changing the server, or replacing a token that's already stored.
+- Set mcpServerName from the names of the AutoMem tools you can see. If you can't see any, stop and help me connect AutoMem first.
+- When you're done, tell me how to restart and which checks to run.
+```
+
+To do it yourself, follow [Setup](#setup).
+
+---
+
 ## Why
 
 Claude Code can call AutoMem's tools, but it often won't unless you ask. automem-synapse does it for you:
