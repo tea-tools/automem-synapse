@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 test("example configs are valid JSON and load", async () => {
-  for (const f of ["config.minimal.json", "config.advanced.json"]) {
+  for (const f of ["config.minimal.json", "config.advanced.json", "config.desktop-app.json"]) {
     const raw = await readFile(new URL("../examples/" + f, import.meta.url), "utf8");
     const obj = JSON.parse(raw); // throws if invalid
     const dir = await mkdtemp(join(tmpdir(), "amsyn-ex-"));
@@ -15,6 +15,8 @@ test("example configs are valid JSON and load", async () => {
     await writeFile(p, JSON.stringify(obj));
     const cfg = loadConfig(p);
     assert.equal(typeof cfg.writePolicy.mode, "string");
+    assert.deepEqual(cfg.configWarnings, [], f);
+    if (f !== "config.desktop-app.json") assert.equal(Object.hasOwn(cfg.server, "tokenCommand"), false, f);
   }
 });
 

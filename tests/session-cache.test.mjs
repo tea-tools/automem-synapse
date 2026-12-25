@@ -42,3 +42,13 @@ test("pruneOldSessions never throws on a missing or unreadable directory", () =>
   assert.equal(pruneOldSessions(1000, join(tmpdir(), "synapse-does-not-exist-" + now2())), 0);
 });
 function now2() { return Math.floor(Math.random() * 1e9); }
+
+test("I3: only safe IDs are cached, and unsafe legacy lines are dropped on read", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "amsyn-cache-"));
+  const ghp = "ghp_" + "abcdefghijklmnopqrstuvwxyz0123";
+  addInjectedIds("s1", ["ok-1", ghp, "has space", "x".repeat(129)], dir);
+  assert.deepEqual(getInjectedIds("s1", dir), ["ok-1"]);
+  const { appendFileSync } = await import("node:fs");
+  appendFileSync(join(dir, "session-s1.json"), `${ghp}\n{"content":"memory"}\nok-2\n`);
+  assert.deepEqual(getInjectedIds("s1", dir).sort(), ["ok-1", "ok-2"]);
+});

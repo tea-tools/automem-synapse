@@ -37,12 +37,15 @@ export function createAutomemClient({ url, token, timeoutMs = 7000 }) {
       };
       if (token) headers["Authorization"] = "Bearer " + token;
       if (sessionId) headers["Mcp-Session-Id"] = sessionId;
-      const res = await fetch(url, { method: "POST", headers, body: JSON.stringify(message), signal: ctrl.signal });
+      const res = await fetch(url, { method: "POST", headers, body: JSON.stringify(message), signal: ctrl.signal, redirect: "error" });
       const sid = res.headers.get("mcp-session-id");
       if (sid) sessionId = sid;
+      if (!res.ok) throw new Error("AutoMem HTTP " + res.status); // no body: it may echo the token
       if (notify) return {};
       const raw = await res.text();
-      return extractResult(res.headers.get("content-type") || "", raw);
+      const obj = extractResult(res.headers.get("content-type") || "", raw);
+      if (!obj?.result && !obj?.error) throw new Error("AutoMem sent an unexpected response");
+      return obj;
     } finally { clearTimeout(t); }
   }
 
@@ -54,8 +57,9 @@ export function createAutomemClient({ url, token, timeoutMs = 7000 }) {
     if (!initPromise) {
       const initDeadline = Date.now() + timeoutMs;
       initPromise = (async () => {
-        const initRes = await rpc({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: "automem-synapse", version: "0.1.0" } } }, { deadline: initDeadline });
-        if (initRes && initRes.error) throw new Error("MCP initialize failed: " + JSON.stringify(initRes.error));
+        const initRes = await rpc({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: "automem-synapse", version: "0.2.0" } } }, { deadline: initDeadline });
+        if (initRes && initRes.error) throw new Error("MCP initialize failed"); // fixed text: a server payload could echo the token escaped
+        if (typeof initRes.result.protocolVersion !== "string" || !initRes.result.protocolVersion.trim()) throw new Error("AutoMem sent an unexpected response");
         await rpc({ jsonrpc: "2.0", method: "notifications/initialized" }, { notify: true, deadline: initDeadline });
         initialized = true;
       })().catch((e) => { initPromise = null; throw e; });
@@ -77,7 +81,11 @@ export function createAutomemClient({ url, token, timeoutMs = 7000 }) {
     if (opts.expandRelations) args.expand_relations = true;
     if (opts.expandEntities) args.expand_entities = true;
     const resp = await rpc({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "recall_memory", arguments: args } }, { deadline });
-    const text = resp?.result?.content?.[0]?.text || "";
+    // A tool error's text (e.g. an auth failure echoing the bearer) must never pass as memories.
+    if (resp?.result?.isError || resp?.error) throw new Error("recall_memory returned a tool error");
+    const block = Array.isArray(resp.result.content) ? resp.result.content[0] : undefined;
+    const text = block?.type === "text" ? block.text : undefined;
+    if (typeof text !== "string" || !text.trim()) throw new Error("AutoMem sent an unexpected response");
     return { text };
   }
 
@@ -87,7 +95,7 @@ export function createAutomemClient({ url, token, timeoutMs = 7000 }) {
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
-      const res = await fetch(base + "/health", { signal: ctrl.signal, headers: token ? { Authorization: "Bearer " + token } : {} });
+      const res = await fetch(base + "/health", { signal: ctrl.signal, redirect: "error", headers: token ? { Authorization: "Bearer " + token } : {} });
       let body = null; try { body = await res.json(); } catch { /* non-json health body */ }
       return { ok: res.ok, status: res.status, body };
     } catch { return { ok: false, status: 0, body: null }; } finally { clearTimeout(t); }

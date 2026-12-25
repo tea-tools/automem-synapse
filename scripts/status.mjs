@@ -2,6 +2,10 @@ import { loadConfig } from "./lib/config.mjs";
 import { openSync, fstatSync, readSync, closeSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { getClientFactory } from "./lib/runtime.mjs";
+import { matcherMismatch } from "./lib/write-tools.mjs";
+import { resolveToken, hookDeadline } from "./lib/token.mjs";
+import { classifyError } from "./lib/error-class.mjs";
+import { isSafeId } from "./lib/secret-scan.mjs";
 
 // This used to `readFileSync` the entire log. The log is append-only and nothing rotates it,
 // so that read grew for the life of the install, and it was already reading far more than
@@ -86,7 +90,7 @@ function correlate(lines) {
   return { window: lines.length, allowed, confirmed, failedDownstream, unconfirmed, orphanOutcomes, uncorrelatable };
 }
 
-function tailLog(file) {
+function tailLog(file, token) {
   try {
     const lines = readTail(file).trim().split("\n").filter(Boolean)
       .map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
@@ -100,47 +104,58 @@ function tailLog(file) {
     // tail read above rather than the whole file, so a failure older than TAIL_BYTES no
     // longer surfaces. That is the intended trade — the field answers "did something break
     // lately", and a months-old deny resurfacing forever was noise, not signal.
-    const lastFailure = [...lines].reverse().find((l) => l.error || l.decision === "deny" || l.outcome === "failure") || null;
-    return { last, lastFailure, writeOutcomes: correlate(lines.slice(-CORRELATION_WINDOW)) };
+    const lastFailure = [...lines].reverse().find((l) => l.error || l.decision === "deny" || l.outcome === "failure" || l.token === "command-failed") || null;
+    // Lines written before #17 can carry verbatim error text; print only its class.
+    // A `dup` logged before ID validation can be any shape (even memory content): drop it unless safe.
+    const masked = (l) => {
+      if (!l || typeof l !== "object") return l;
+      const out = "error" in l ? { ...l, error: classifyError(l.error) } : { ...l };
+      if ("dup" in out && !isSafeId(out.dup, token)) delete out.dup;
+      return out;
+    };
+    return { last: masked(last), lastFailure: masked(lastFailure), writeOutcomes: correlate(lines.slice(-CORRELATION_WINDOW)) };
   } catch { return { last: null, lastFailure: null, writeOutcomes: null }; }
 }
 async function preToolUseMatcher() {
   try {
-    const h = JSON.parse(await readFile(new URL("../hooks/hooks.json", import.meta.url), "utf8"));
+    // AUTOMEM_SYNAPSE_HOOKS_PATH is for tests only: it points status at a temp hooks.json.
+    const h = JSON.parse(await readFile(process.env.AUTOMEM_SYNAPSE_HOOKS_PATH || new URL("../hooks/hooks.json", import.meta.url), "utf8"));
     return h.hooks?.PreToolUse?.[0]?.matcher || "";
   } catch { return ""; }
 }
-// Drift check: does the configured server's write tool actually trigger the matcher?
-// Tests the matcher directly rather than parsing a server name out of it, so it stays
-// correct for a server-agnostic (mcp__.*__) matcher and for any rename.
-function matcherFires(matcher, serverName) {
-  if (!matcher) return false;
-  try { return new RegExp(matcher).test(`mcp__${serverName}__store_memory`); } catch { return false; }
+// Origin only (scheme://host[:port]): userinfo, path, query and fragment can carry credentials.
+function displayUrl(url) {
+  try {
+    const u = new URL(url);
+    return u.protocol === "http:" || u.protocol === "https:" ? u.origin : "<invalid url>";
+  } catch { return "<invalid url>"; }
 }
-
 (async () => {
   const config = loadConfig();
+  const tok = await resolveToken(config.server, hookDeadline(10), { ignoreBackoff: true }); // a human asked: always retry
   let healthy = false, status = 0, memoryCount = null;
   try {
     const createClient = await getClientFactory();
-    const client = createClient({ url: config.server.url, token: config.server.token, timeoutMs: 8000 });
+    const client = createClient({ url: config.server.url, token: tok.token, timeoutMs: 8000 });
     const h = await client.health();
     healthy = h.ok; status = h.status;
-    memoryCount = h.body?.memory_count ?? h.body?.count ?? h.body?.memories ?? null;
+    const raw = h.body?.memory_count ?? h.body?.count ?? h.body?.memories;
+    memoryCount = Number.isFinite(raw) ? raw : null; // numeric only: health body is server-controlled
   } catch { /* report unhealthy */ }
-  const { last, lastFailure, writeOutcomes } = tailLog(config.observability.logFile);
+  const { last, lastFailure, writeOutcomes } = tailLog(config.observability.logFile, tok.token);
   const matcher = await preToolUseMatcher();
-  const matcherMismatch = matcherFires(matcher, config.mcpServerName)
-    ? null
-    : `WARNING: hooks.json PreToolUse matcher does not fire for "mcp__${config.mcpServerName}__store_memory" — the write gate will NOT run for server "${config.mcpServerName}". Edit hooks/hooks.json.`;
   process.stdout.write(JSON.stringify({
     healthy, status, memoryCount,
-    serverUrl: config.server.url,
-    tokenPresent: !!config.server.token,
-    mcpServerName: config.mcpServerName,
-    matcherMismatch,
+    serverUrl: displayUrl(config.server.url),
+    tokenPresent: !!tok.token,
+    tokenSource: tok.source,
+    tokenError: tok.error ?? null,
+    mcpServerNames: config.mcpServerNames,
+    configWarnings: config.configWarnings,
+    matcherMismatch: matcherMismatch(matcher, config.mcpServerNames),
     writePolicyMode: config.writePolicy.mode,
     startupRecall: config.startupRecall.enabled,
+    subagentRecall: config.subagentRecall.enabled,
     turnRecall: config.turnRecall.enabled,
     lastHookResult: last,
     lastFailure,

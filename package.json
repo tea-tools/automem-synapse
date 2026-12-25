@@ -1,7 +1,7 @@
 {
   "name": "automem-synapse",
-  "version": "0.1.1",
-  "description": "Automatic AutoMem recall + a fail-closed write gate for Claude Code.",
+  "version": "0.2.0",
+  "description": "Recalls your AutoMem memories automatically in Claude Code, and redacts secrets before new ones are saved.",
   "type": "module",
   "engines": { "node": ">=20" },
   "scripts": {

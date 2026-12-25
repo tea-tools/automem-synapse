@@ -1,10 +1,10 @@
 {
   "name": "automem-synapse",
-  "version": "0.1.1",
-  "description": "Automatic AutoMem recall (session start + per turn) and a fail-closed write gate for Claude Code.",
+  "version": "0.2.0",
+  "description": "Recalls your AutoMem memories automatically in Claude Code, and redacts secrets before new ones are saved.",
   "author": { "name": "vaniteav" },
-  "homepage": "https://github.com/vaniteav/automem-synapse",
-  "repository": "https://github.com/vaniteav/automem-synapse",
+  "homepage": "https://github.com/tea-tools/automem-synapse",
+  "repository": "https://github.com/tea-tools/automem-synapse",
   "license": "MIT",
   "keywords": ["automem", "memory", "hooks", "recall", "claude-code"]
 }
