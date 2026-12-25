@@ -25,7 +25,7 @@ Check the [Requirements](#requirements) first. Then paste this into Claude Code:
 Install the automem-synapse plugin for me. Read the README at https://github.com/tea-tools/automem-synapse and follow its Requirements and Setup sections.
 
 - Before installing, tell me what the plugin sends to my server.
-- Ask me for my AutoMem web address (it ends in /mcp, with nothing after it), and whether I use the terminal or the desktop app.
+- Ask me for my AutoMem web address (like https://your-server/mcp, with no @ sign and nothing after /mcp), and whether I use the terminal or the desktop app.
 - Never ask for my token, and don't read or print it. Show me how to store it myself without leaving it in my shell history. For the desktop app on a Mac, use tokenCommand.
 - If I already have a config file, keep my settings. Ask before changing the server, or replacing a token that's already stored.
 - Set mcpServerName from the names of the AutoMem tools you can see. If you can't see any, stop and help me connect AutoMem first.
