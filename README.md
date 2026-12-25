@@ -19,8 +19,8 @@ A Claude Code plugin that recalls your AutoMem memories automatically: when a se
 
 Claude Code can call AutoMem's tools, but it often won't unless you ask. automem-synapse does it for you:
 
-- **Startup recall** — when a session starts, Claude gets what you've saved about your working style, environment and active projects.
-- **Per-turn recall** — for each prompt, AutoMem finds the few memories that match what you're asking about. Claude sees only those.
+- **Startup recall** — when a session starts, the plugin looks up your working style, environment and active projects for Claude.
+- **Per-turn recall** — with each prompt, the plugin searches AutoMem and gives Claude the few memories most related to it.
 - **Subagent recall** — subagents start with an empty context, so they get a small recall of their own.
 - **Checks before saving** — secrets are redacted, likely duplicates are flagged, and memories labeled personal, financial, private or identity need your OK. If the secret or policy check breaks, the memory isn't saved.
 - **Corrections keep their history** — the included skill tells Claude to link an outdated memory to its replacement instead of overwriting it.
@@ -31,9 +31,9 @@ Claude Code can call AutoMem's tools, but it often won't unless you ask. automem
 
 Recall works by searching your AutoMem server, so text leaves your computer automatically:
 
-- **Your prompts.** Each prompt you send is used as a search. Secrets it recognizes are redacted first; everything else is sent as written.
+- **Your prompts.** Each prompt you send is used as a search. Secrets it recognizes are redacted first, and a prompt that can't be safely redacted isn't sent. Everything else is sent as written. If you set up project detection, the project's label is sent too.
 - **New memories.** Before a memory is saved, its text is sent to look for a duplicate, with secrets redacted. This happens before you're asked to approve it.
-- **Fixed searches.** Three run when a session starts, and three for each subagent.
+- **Fixed searches.** By default, three run when a session starts, and three for each subagent.
 
 All of it goes to the one server you set, and the memories that come back become part of Claude's context. To turn any of it off, see [Turning things off](#turning-things-off).
 
@@ -41,6 +41,7 @@ All of it goes to the one server you set, and the memories that come back become
 
 ## Requirements
 
+- **Claude Code, with the `claude` command** available in your terminal. The install steps use it.
 - **Node.js 20 or newer**, available as `node`. The hooks run on it.
 - **An AutoMem server with a web (HTTP) MCP address**, such as `https://your-server/mcp`. On Railway, that's the public domain of the `mcp-automem` service with `/mcp` added. If you only have the local `npx @verygoodplugins/mcp-automem` setup, you also need [AutoMem's HTTP bridge](https://github.com/verygoodplugins/automem/blob/main/docs/MCP_SSE.md).
 - **Your AutoMem API token**: the value of `AUTOMEM_API_TOKEN` on your AutoMem server. On Railway, it's under the `automem` service's **Variables**.
@@ -86,7 +87,7 @@ To cover more than one, use a list: `["automem", "<connector-id>"]`. They all sh
 
 ### 3. Add your token
 
-Store the token in an environment variable named `AUTOMEM_API_KEY`, not in the config file. It's the same value your server calls `AUTOMEM_API_TOKEN`.
+Store the token in an environment variable named `AUTOMEM_API_KEY`, not in the config file. It's the same value your server calls `AUTOMEM_API_TOKEN`. These commands can leave the token readable in your shell history or profile. To keep it in a password manager instead, use [`tokenCommand`](#desktop-app-macos).
 
 **Windows (PowerShell):**
 
@@ -104,11 +105,12 @@ Using the desktop app on a Mac? Follow [Desktop app (macOS)](#desktop-app-macos)
 
 ### 4. Restart and check
 
-Quit Claude Code (or the desktop app) completely, open it from a new terminal, then:
+In the terminal, open a new window and start Claude Code there. In the desktop app, quit it completely and open it again. Then:
 
 1. Run `/automem-status`. You want `healthy: true`, `tokenPresent: true` and an empty `configWarnings`. This shows the server is up and a token was found, not that the token is right.
-2. Run `/automem-recall working style`. It should return memories, or say none were found. An error here usually means the token is wrong.
+2. Run `/automem-recall working style`. It should return memories, or say none were found. If you get an error, check the token first, then the server address.
 3. Ask Claude to save a test memory as a `Decision` with importance 0.9, then run `/automem-status` again. The `confirmed` count under `writeOutcomes` should go up. If it doesn't, read the reason Claude was given, then check `mcpServerName`.
+4. Start a new session and send a prompt about that memory. In `~/.claude/automem-synapse.log`, a new `SessionStart` or `UserPromptSubmit` line with a `count` means automatic recall is working.
 
 ### Desktop app (macOS)
 
@@ -124,7 +126,7 @@ On a Mac, the Claude desktop app doesn't pass your shell's environment variables
 }
 ```
 
-That example uses 1Password. For the macOS Keychain, use `["/usr/bin/security", "find-generic-password", "-s", "automem", "-w"]`.
+That example uses 1Password and needs its `op` command installed. For the macOS Keychain, save the token as a password named `automem`, then use `["/usr/bin/security", "find-generic-password", "-s", "automem", "-w"]`.
 
 - Use full paths. The command doesn't run in a shell, so `~`, pipes and `$VARS` don't work.
 - 1Password asks for approval the first time, which can take longer than the plugin waits. Approve it, then run `/automem-status` to try again.
@@ -174,7 +176,7 @@ Your memories, your AutoMem connection and the token variable stay as they are. 
 
 | Action | What the plugin does |
 |---|---|
-| **Save** (`store_memory`) | Redacts secrets, puts the text on one line, lowercases the tags, applies your [write policy](#write-policy), then looks for a duplicate |
+| **Save** (`store_memory`) | Redacts secrets, applies your [write policy](#write-policy), then looks for a duplicate |
 | **Edit** (`update_memory`) | Redacts secrets, then checks length and categories. Asks first if the edit itself is labeled sensitive |
 | **Link** (`associate_memories`) | Blocks it if it contains a secret; otherwise allows it |
 | **Delete** (`delete_memory`) | Blocks it if it contains a secret; otherwise Claude Code's normal permission prompt decides |
@@ -187,7 +189,7 @@ The duplicate check can miss a memory saved moments ago. If it can't reach your 
 
 ### Write policy
 
-These are the defaults:
+These are the main defaults:
 
 ```json
 {
@@ -207,7 +209,7 @@ These are the defaults:
 
 | Mode | Behavior |
 |---|---|
-| `safe-auto` | Saves the `autoWriteCategories` without asking and asks about other new memories. Edits go through unless they're labeled sensitive. **Default.** |
+| `safe-auto` | Saves the `autoWriteCategories` without asking, unless a memory is labeled sensitive or looks like a duplicate. Asks about other new memories. Edits go through unless they're labeled sensitive. **Default.** |
 | `confirm-all` | Asks about every save and edit. |
 | `off` | Blocks every save, edit, link and delete. |
 
@@ -220,10 +222,10 @@ In every mode, blocked categories, text that's too long, and new memories below 
 Any setting you leave out uses its default. Examples to copy from [`examples/`](examples):
 
 - **`config.minimal.json`** — just the server and token variable.
-- **`config.advanced.json`** — the common settings, filled in. Replace the example project names.
+- **`config.advanced.json`** — the common settings, filled in. Replace the example project names. Project tags narrow only the search for each prompt; other searches can return memories from any project.
 - **`config.desktop-app.json`** — the macOS desktop app. Replace the `<...>` placeholders before using it.
 
-Every setting is listed in the [reference](docs/REFERENCE.md), along with log details and the exact redaction rules.
+The [reference](docs/REFERENCE.md) covers the settings, log details and redaction rules.
 
 ### Turning things off
 
@@ -234,7 +236,7 @@ Every setting is listed in the [reference](docs/REFERENCE.md), along with log de
 | Recall for subagents | `"subagentRecall": { "enabled": false }` |
 | Sending new memories for the duplicate check | `"dedupeBeforeWrite": false` under `writePolicy` |
 
-To stop everything, uninstall the plugin. `"mode": "off"` blocks memory writes but doesn't stop recall.
+To stop everything, uninstall the plugin. Claude can still use your separate AutoMem connection, without this plugin's checks. `"mode": "off"` blocks memory writes but doesn't stop recall. Removing only the token stops automatic recall, but `/automem-recall` and the duplicate check can still send text.
 
 ---
 
@@ -242,7 +244,7 @@ To stop everything, uninstall the plugin. `"mode": "off"` blocks memory writes b
 
 | Hook | What it does |
 |---|---|
-| `SessionStart` | Runs the startup recall queries when a session starts, or after `/clear` or a compact |
+| `SessionStart` | Runs the startup recall queries when a session starts, or after `/clear` or a compact. Skips resumed sessions |
 | `SubagentStart` | Runs a smaller recall for each subagent |
 | `UserPromptSubmit` | Recalls memories related to your prompt |
 | `PreToolUse` | Checks AutoMem saves, edits, links and deletes before they run |
