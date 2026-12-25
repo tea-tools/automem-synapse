@@ -11,7 +11,9 @@
 [![GitHub release](https://img.shields.io/github/v/release/tea-tools/automem-synapse)](https://github.com/tea-tools/automem-synapse/releases)
 [![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-A Claude Code plugin that recalls your AutoMem memories automatically: when a session starts, with each prompt you send, and for each subagent. It also checks the memories Claude saves, and redacts the secrets it finds. Works on Windows and macOS, in the terminal or the Claude desktop app.
+[AutoMem](https://github.com/verygoodplugins/automem) stores your memories. Its own plugin reminds Claude to search them. automem-synapse does the searching itself, with every prompt, so related memories are there before Claude answers. It also checks memories before they're saved through the AutoMem connections you list.
+
+Works on Windows and macOS, in the terminal or the Claude desktop app.
 
 ---
 
@@ -34,15 +36,23 @@ To do it yourself, follow [Setup](#setup).
 
 ---
 
-## Why
+## What it adds to AutoMem
 
-Claude Code can call AutoMem's tools, but it often won't unless you ask. automem-synapse does it for you:
+AutoMem has its own Claude Code plugin, which asks Claude to use your memories. automem-synapse does it for Claude:
 
-- **Startup recall** — when a session starts, the plugin looks up your working style, environment and active projects for Claude.
-- **Per-turn recall** — with each prompt, the plugin searches AutoMem and gives Claude the few memories most related to it.
-- **Subagent recall** — subagents start with an empty context, so they get a small recall of their own.
-- **Checks before saving** — secrets are redacted, likely duplicates are flagged, and memories labeled personal, financial, private or identity need your OK. If the secret or policy check breaks, the memory isn't saved.
-- **Corrections keep their history** — the included skill tells Claude to link an outdated memory to its replacement instead of overwriting it.
+| | AutoMem's Claude Code plugin | With automem-synapse |
+|---|---|---|
+| **Starting a session** | Asks Claude to search | Searches for your working style, environment and active projects |
+| **Each prompt** | Asks Claude to search again only when it's needed, such as when the topic changes | Searches every time, and adds the few most related memories it finds |
+| **After a compact** | Nothing runs | Searches again, so memories lost in the compact can come back |
+| **Subagents** | Nothing runs | Each one gets a small recall of its own |
+| **Saving a memory** | Tells Claude not to save secrets | Redacts the secrets it finds, flags likely duplicates, and asks you first when a memory is labeled personal, financial, private or identity |
+| **Windows** | Hooks need Bash, such as Git Bash | Hooks need only Node.js |
+
+<sub>Compared with mcp-automem 0.19.3, December 2026.</sub>
+
+- **It works with AutoMem, not instead of it.** You still need an AutoMem server, and AutoMem's tools connected to Claude Code. AutoMem's plugin is one way to connect them. If you use both, Claude is still asked to search when a session starts.
+- **If the secret or policy check breaks, the memory isn't saved.**
 
 ---
 
